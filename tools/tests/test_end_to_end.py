@@ -2,6 +2,7 @@
 AI lanes are replaced by small scripts so the test is deterministic and free.
 Run: python -m unittest tools.tests.test_end_to_end -v
 """
+import json
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,9 @@ FAKE_LANE = textwrap.dedent('''
         p.write_text((p.read_text() if p.exists() else "") + f"# {key} by {mode}\\n")
     if mode == "cheater":  # an impl lane that also edits tests to make them pass
         Path("tests/test_player_stats.py").write_text("# deleted assertions\\n")
+    if mode == "metered":  # prints usage the way `claude -p --output-format json` does
+        print('{"type": "result", "total_cost_usd": 0.25, "usage": {"input_tokens": 10, '
+              '"cache_read_input_tokens": 500, "cache_creation_input_tokens": 40, "output_tokens": 7}}')
     print("done")
 ''')
 
@@ -156,6 +160,17 @@ class TwoPeopleOneQueue(unittest.TestCase):
         runs = (self.clone / ".factory" / "runs.jsonl").read_text()
         self.assertIn('"lane": "gemini"', runs)
         self.assertIn('"outcome": "built"', runs)
+
+    def test_run_log_records_tokens_cost_and_gate_failures(self):
+        d, _ = self.dispatcher("muhaddis", "claude", "metered", ["medium"])
+        d.lanes["claude"]["usage_format"] = "claude-json"
+        d.step("claude")
+        row = json.loads((self.clone / ".factory" / "runs.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(row["outcome"], "built")
+        self.assertEqual(row["gate_failures"], 0)
+        self.assertEqual((row["input_tokens"], row["cached_tokens"], row["cache_write_tokens"]), (10, 500, 40))
+        self.assertEqual(row["output_tokens"], 7)
+        self.assertEqual((row["cost_usd"], row["cost_source"]), (0.25, "reported"))
 
 
 if __name__ == "__main__":

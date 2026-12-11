@@ -61,11 +61,15 @@ main_branch: main
 # these flags follow each tool's docs but CLIs change between versions.
 # Add `isolation: docker` to a lane to run it in a container that only sees the ticket's worktree
 # (docs/DOCKER.md).
+# `usage_format` (claude-json | codex-jsonl) makes the factory log tokens and cost per run.
+# Optional `prices` (USD per million tokens: input, cached_input, cache_write, output) estimate the
+# cost when the CLI reports none; the row is then marked cost_source: estimated.
 lanes:
   claude:
     enabled: false
     takes: [hard, medium]
-    command: ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"]
+    command: ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--output-format", "json"]
+    usage_format: claude-json   # tokens + reported cost (tools/factory/usage.py)
     limit_patterns: ["usage limit", "limit reached", "rate limit"]
     cooldown_minutes: 60
   gemini:
@@ -77,13 +81,16 @@ lanes:
   codex:
     enabled: false
     takes: [medium, easy]
-    command: ["codex", "exec", "--full-auto", "{prompt}"]
+    # codex-cli 0.174 removed --full-auto; workspace-write lets it edit only the worktree.
+    command: ["codex", "exec", "--json", "--sandbox", "workspace-write", "{prompt}"]
+    usage_format: codex-jsonl   # tokens only; codex prints no cost. Add `prices:` to estimate it.
     limit_patterns: ["usage limit", "rate limit"]
     cooldown_minutes: 60
   local:
     enabled: false
     takes: [easy]
     # Any local agent CLI that can edit files. Example uses Codex's local-model mode with Ollama.
-    command: ["codex", "exec", "--oss", "-m", "qwen3.5:9b", "--full-auto", "{prompt}"]
+    command: ["codex", "exec", "--oss", "-m", "qwen3.5:9b", "--json", "--sandbox", "workspace-write", "{prompt}"]
+    usage_format: codex-jsonl   # local model: tokens only
     limit_patterns: []
     cooldown_minutes: 5

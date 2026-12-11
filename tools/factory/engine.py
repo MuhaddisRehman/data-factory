@@ -23,6 +23,7 @@ from .model import (
     pick_ticket,
 )
 from .queues import now_iso
+from .usage import Usage, lane_usage
 
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
@@ -31,6 +32,7 @@ def run_cmd(cmd: list[str], cwd: Path, timeout: int = 1800) -> tuple[int, str]:
     exe = shutil.which(cmd[0]) or cmd[0]  # finds .cmd/.exe shims on Windows
     try:
         proc = subprocess.run([exe] + cmd[1:], cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL,  # codex exec waits on an open stdin
                               encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return 127, f"command not found: {cmd[0]}"
@@ -160,6 +162,8 @@ class Dispatcher:
             return "error"
 
         outcome, last_failure, attempts = "needs_human", "", 0
+        usage: Usage | None = None  # summed over attempts; an attempt without usage makes cost unknown
+        gate_failures = 0
         max_attempts = int(self.config.get("max_attempts", 2))
         gate_cmd = [sys.executable if part in ("python", "{python}") else part.replace("{base}", self._ref(base_branch))
                     for part in self.config.get("gate_command", [])]
@@ -178,6 +182,8 @@ class Dispatcher:
                     self.runner(["docker", "rm", "-f", container], path, 60)
             else:
                 code, out = self.runner(lane_cmd, path, timeout)
+            attempt_usage = lane_usage(out, lane)
+            usage = attempt_usage if usage is None else usage + attempt_usage
             if matches_limit(out, lane.get("limit_patterns") or []):
                 minutes = int(lane.get("cooldown_minutes", 60))
                 self.cooldown_until[lane_name] = time.monotonic() + minutes * 60
@@ -198,13 +204,15 @@ class Dispatcher:
                 self.log(lane_name, f"{ticket.key} attempt {attempts}: gates passed")
                 break
             last_failure = gout[-2000:]
+            gate_failures += 1
             self.log(lane_name, f"{ticket.key} attempt {attempts}: gates failed")
 
         result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets)
         self._git(["worktree", "remove", "--force", str(path)], self.root)
         self._record({"at": now_iso(), "worker": self.worker, "lane": lane_name, "ticket": ticket.key,
                       "kind": ticket.kind, "difficulty": ticket.difficulty, "attempts": attempts,
-                      "outcome": result, "seconds": round(time.monotonic() - started)})
+                      "outcome": result, "seconds": round(time.monotonic() - started),
+                      "gate_failures": gate_failures, **(usage or Usage()).as_record()})
         return result
 
     def _hand_off(self, ticket: Ticket, lane_name: str, branch: str, outcome: str, failure: str,
