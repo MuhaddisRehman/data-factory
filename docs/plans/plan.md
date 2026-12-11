@@ -1,131 +1,154 @@
 # Plan: data-factory (CS591 final project, Option 2)
 
 **Due:** Sunday 2026-12-13 23:59, Google Classroom. Internal target: submitted by **20:00 Sunday**.
-**Deliverable (Option 2):** public GitHub repo with a README, plus a 3-min demo `.mp4` narrated with ElevenLabs.
-**Video name:** `muhaddis_mscs26002_option2.mp4` until the teacher settles the naming clash with Option 3.
+**Brief (Options 2 & 3, "AI-Based Data Science Tool / Simulation Website Clone"):**
+1. Complete, well-documented codebase with a README (setup instructions) in a **public** GitHub repo.
+2. 3-minute video **narrated with ElevenLabs**: project overview + **live walkthrough of working features**.
+   Name `firstname_rollnumber.mp4`. Two options share that name: asked the teacher (message sent
+   2026-12-11, waiting). Working names: `muhaddis_mscs26002_option2.mp4` / `..._option3.mp4`.
+3. Submit: repo URL via Add > Link, upload the `.mp4`.
 
-## The idea in one paragraph
+**Fit check:** message also asks whether this framing fits Option 2. If the answer is no, fall back
+to the benchmark's CSV tool (below) as the deliverable: stages A-C are needed either way.
 
-An AI data-science tool (upload a CSV, get a profile, charts and plain-English answers) that was
-**built by a multi-agent software factory**. The factory is the `game-factory` dispatcher, generalised
-so it is no longer tied to Godot: several AI coding agents (Claude Code, Codex) take tickets from one
-queue in parallel, each in its own git worktree. Deterministic gates (lint, tests, smoke) decide what
-may merge, and one vendor writes the code while a *different* vendor writes the tests. The tool is
-the on-brief deliverable; the factory is how it was made, and the main thing the video shows.
+## The idea
 
-## Repo layout
+You pay for several AI coding subscriptions (Claude Code, Codex, ...). **data-factory delegates
+coding work across all of them automatically**, checks the results with **deterministic gates that
+spend no AI tokens**, runs each agent in a **Docker sandbox**, and **logs every run as data**. The data
+science is on that data: how many tokens, how much cost and how much quota each agent spends per
+passed ticket, and whether **one agent or several** is cheaper for the same work, judged by the same
+hidden tests. A dashboard shows it and recommends a lane per kind of task.
+
+**Research question:** for the same goal and the same hidden test suite, does splitting work into
+tickets, and spreading those tickets across vendors, change token use, cost and quality?
+
+## Status
+
+- **Stage A, done** (commit `7f9c19b`): factory ported from game-factory and made stack-neutral
+  (stack profile in `factory.yaml`, `docs/stacks/godot.yaml`), 36 factory tests + gate pass.
+
+## Repo layout (target)
 
 ```
 data-factory/
-├── app/                    # the data-science tool (what agents build)
-│   ├── profiling.py        # load CSV, column types, missing values, summary stats
-│   ├── charts.py           # pick and build charts per column type
-│   ├── ask.py              # plain-English question -> query spec -> pandas result
-│   ├── smoke.py            # runs the whole pipeline on a sample CSV, no UI, no network
-│   └── streamlit_app.py    # UI
-├── tests/                  # app tests (only tests tickets may edit)
-├── data/sample.csv         # small public dataset for the smoke test and the demo
 ├── tools/                  # the factory (protected: agents may not edit)
-│   ├── gate.py             # runs the checks listed in the stack profile
+│   ├── gate.py             # deterministic gates from the stack profile, 0 tokens
 │   ├── doctor.py
-│   ├── factory/            # dispatcher, model, queues, config (ported)
-│   └── tests/              # factory self-tests (ported + new)
-├── factory.yaml            # shared config + stack profile (protected), was lanes.example.yaml
-├── tickets.yaml            # the queue
-├── AGENTS.md               # rules for every lane, rewritten for Python
-├── README.md
-└── docs/plans/plan.md      # this file
-# video project (HyperFrames) lives next to this repo in 05FinalProject/, not inside it
+│   ├── factory/            # dispatcher, queues, model, config, usage.py (new)
+│   └── tests/
+├── analytics/              # the data-science part (new)
+│   ├── runs.py             # load runs.jsonl + bench results into a DataFrame
+│   ├── stats.py            # per lane x difficulty: pass rate, tokens/cost per pass, retries
+│   ├── recommend.py        # Beta-Binomial pass rate -> expected cost per success -> lane
+│   └── dashboard.py        # Streamlit
+├── bench/                  # the experiment (new)
+│   ├── target/             # starter project agents build: a small CSV profiler
+│   │   ├── AGENTS.md       # rules for agents inside the target
+│   │   ├── app/ tests/ data/sample.csv
+│   │   ├── tickets.yaml    # the goal split into tickets (conditions B and C)
+│   │   └── goal.md         # the same goal as one prompt (condition A)
+│   ├── hidden_tests/       # judge for every condition; never copied into the target
+│   └── run.py              # fresh copy -> run condition -> hidden tests -> results.jsonl
+├── data/bench/results.jsonl
+├── docker/Dockerfile
+├── factory.yaml  AGENTS.md  README.md  pyproject.toml
+└── docs/plans/plan.md
 ```
 
-## Phase A: port and generalise the factory (Fri 11 Dec, evening): DONE 2026-12-11, uncommitted
+## Stage B: measure (Fri night + Sat morning)
 
-Source: `~/code/gamedev/tools/game-factory`, branch `wip/pre-wipe-20261105` (commit `4a7ebb9`).
-Copy `tools/`, `tests/` (to `tools/tests/`), `docs/TEAM.md`, `docs/DOCKER.md`, `docker/`. Leave out
-`game/`, the nested `game-factory/` clone, `.env.local`, `lanes.local.yaml` and `.factory/runs.jsonl`.
-Copy files, not git history, so nothing from the old repo's history becomes public.
+1. **Usage capture** (`tools/factory/usage.py`). Lanes run with machine-readable output:
+   `claude -p ... --output-format json`, `codex exec --json`. First: one real run each to confirm
+   which fields hold input / output / cached tokens and cost (not yet verified). Parse them into
+   every `runs.jsonl` row: `input_tokens`, `output_tokens`, `cached_tokens`, `cost_usd`
+   (reported, or estimated from public API prices and marked `estimated`), `gate_failures`.
+2. **Gate leak fix.** `AGENTS.md` currently tells agents to run `gate.py all`, whose output costs
+   tokens and which the factory re-runs anyway. Change: agents run at most `gate.py test`; the
+   factory runs the full gate outside (0 tokens) and feeds back only the failure tail.
+3. **Tests** for the parser (sample CLI outputs saved as fixtures) and the new log fields.
 
-1. **Stack profile.** New block in `factory.yaml`:
-   ```yaml
-   stack:
-     name: python
-     source_dir: app/
-     tests_dir: tests/
-     error_markers: ["Traceback (most recent call last)"]
-     checks:
-       - {name: lint,   run: ["ruff", "check", "app", "tests"]}
-       - {name: format, run: ["ruff", "format", "--check", "app", "tests"]}
-       - {name: test,   run: ["pytest", "-q", "tests"]}
-       - {name: smoke,  run: ["python", "-m", "app.smoke"]}
-   ```
-   A `godot` profile with the old gdtoolkit/Godot commands goes in `docs/` as an example, so the
-   generalisation is visible and still covers the original use.
-2. **`tools/gate.py`** runs the profile's checks in order, then `protect`. `TESTS_DIR` comes from
-   `stack.tests_dir`. `PROTECTED` gains `factory.yaml`. The output stays short (failing lines + tail).
-3. **`tools/factory/model.py:115-119`.** The prompt reads `tests_dir` from config instead of `game/tests/`.
-4. **`tools/doctor.py`.** Drop the Godot check; check that each check's executable exists
-   (`ruff`, `pytest`, `python`) and that each enabled lane's CLI is on PATH.
-5. **`docker/Dockerfile`.** Swap Godot + gdtoolkit for Python + ruff + pytest. Optional for the
-   deadline: lanes run without Docker.
-6. **Factory self-tests.** Update the `game/...` paths in `tools/tests/`, add one test that a
-   custom `tests_dir` drives both the prompt and the protect rules.
-7. **`AGENTS.md`.** Rewritten for Python: style rules, `tests/` layout, the same hard rules.
+## Stage C: the experiment (Sat)
 
-**Done when:** `python tools/gate.py all` passes on the empty app skeleton and
-`python -m pytest tools/tests` passes.
+| Condition | Setup | Isolates |
+|---|---|---|
+| **A** single agent, one session | Claude gets `goal.md` as one prompt in a fresh copy, no factory | baseline |
+| **B** factory, one lane | `tickets.yaml`, Claude lane only | splitting the work (A vs B) |
+| **C** factory, two vendors | same tickets, Claude + Codex, tests by the other vendor | mixing agents (B vs C) |
 
-## Phase B: tickets for the tool (Sat 12 Dec, morning)
+- **Same everywhere:** goal, starting commit, models (pinned in lane commands), time limit.
+- **Judge:** `bench/hidden_tests/` written *before* any run, run after each one. Score = tests passed.
+- **Measures:** tokens by type, cost (USD, reported or estimated), share of each subscription's
+  quota, wall time, gate failures caught, retries, hidden-test score.
+- **Tokens are not compared raw across vendors** (different tokenisers, cheap cache reads): compare
+  cost and quota share; show tokens per vendor separately.
+- **Repeats:** 2 per condition (quota-limited). Reported as a **pilot study, n = 2**, not proof.
+- **Order:** A, B, C once each first (any result beats none), then the second round.
+- **Record the screen** during one condition-C run: core footage for the video.
 
-Pairing rule: every `impl` ticket has a `tests` ticket that runs on the *other* vendor.
+## Stage D: analytics + dashboard (Sat, while runs go)
 
-| Key | Kind | Summary | Lane | Depends on |
-|---|---|---|---|---|
-| DF-1 | impl | `profiling.py`: load CSV, infer types, missing values, summary stats | codex | |
-| DF-2 | tests | tests for DF-1 | claude | covers DF-1 |
-| DF-3 | impl | `charts.py`: choose a chart per column type (histogram, bar, time series, correlation) | claude | DF-1 |
-| DF-4 | tests | tests for DF-3 | codex | covers DF-3 |
-| DF-5 | impl | `ask.py`: question -> JSON query spec via Groq -> pandas | claude (hard) | DF-1 |
-| DF-6 | tests | tests for DF-5, LLM mocked | codex | covers DF-5 |
-| DF-7 | impl | `smoke.py` + `streamlit_app.py` wiring | codex | DF-3, DF-5 |
+- `stats.py`: per lane x difficulty and per condition: pass rate, tokens/cost per passed ticket,
+  retry rate, gate failures, limit hits.
+- `recommend.py`: pass rate as Beta(1,1) prior updated per run (honest with small samples);
+  expected cost per success = mean cost / posterior mean pass rate; recommend the lowest, with the
+  number of runs behind it. **Cut first if time runs out** (show stats only).
+- `dashboard.py`: experiment comparison A/B/C, per-lane table, gate-catch chart, recommendation.
+  Follow the dataviz skill for chart choice and colours.
+- Tests for `stats.py` and `recommend.py` on small hand-made DataFrames.
 
-**Design call for DF-5 (security):** the LLM returns a *query spec* (filter / group by / aggregate /
-sort / limit), validated with a schema, which the app turns into pandas calls. It never returns code
-that gets `exec`'d. This closes off prompt-injection-to-code-execution through a malicious CSV and is a
-good viva point. With no `GROQ_API_KEY` set, the ask panel says so and the rest of the app still works.
+## Stage E: security (Sat)
 
-## Phase C: run the factory (Sat 12 Dec)
+- Build `docker/Dockerfile` (edited in stage A, **not built yet**), log the CLIs in inside the
+  container once, run one ticket with `isolation: docker`.
+- Experiment conditions run all with Docker or all without: same setup for every condition. If the
+  image is not solid by Saturday noon, run without and show the sandbox separately.
+- README **Security model**: what the sandbox stops (only the worktree visible, `.git` read-only,
+  no capabilities, no privilege escalation, non-root, memory/CPU/process limits, removed after each
+  try); what it does **not** stop (network is open because agents need their API: exfiltration
+  possible; the agent can read its own CLI login in the mounted volume); future fix (egress
+  allowlist proxy).
 
-- Lanes: `claude` and `codex` (both installed). `gemini` and `ollama` are not installed: leave off.
-- `python -m tools.factory plan` → `run` → `status` → `stats`. **Record the screen** during `run`:
-  this is the core footage for the video.
-- Tickets that end in `needs_human`: fix by hand on a human branch and note it in the README
-  (honest pass rate per lane goes in the README from `stats`).
+## Stage F: README, video, submit (Sun)
 
-## Phase D: README, video, submit (Sun 13 Dec)
+- **README:** problem, how it works (diagram: queue -> lanes -> worktrees -> gates -> PR),
+  setup (`uv sync`, `doctor`, lane logins), usage, **results of the experiment** with the pilot
+  caveat, security model, **why not LangGraph / LangSmith** (CLI agents on subscriptions, not API
+  calls; deterministic tests instead of an LLM judge; Langfuse/OpenTelemetry export as future
+  work), limitations, credits (game-factory origin).
+- **Docs:** docstrings on every public function in `tools/` and `analytics/`.
+- **Video (3 min):** 0:00-0:20 problem; 0:20-1:20 live factory run (tickets claimed, a gate
+  failing and the retry fixing it, the sandbox); 1:20-2:30 dashboard with the A/B/C results;
+  2:30-3:00 takeaway and limits. Narration with ElevenLabs. Assembly with **HyperFrames** (Apache
+  2.0) rendered locally, project in `05FinalProject/video-option2/`, outside this repo. Needs
+  Node >= 22.19 (have 26.13) and FFmpeg (have 9.0.2).
+- **Before going public:** secret scan, ask before creating the GitHub repo.
+- **Option 3 video** (algo-steps) shares Sunday: script once the clone is accepted.
 
-- README: what the tool does, setup (`uv` + Python 3.12), run steps, how it was built (factory
-  diagram, lanes, gates, pairing, per-lane pass rate), credits (game-factory origin), limitations.
-- Video (3 min): 0:00–0:20 problem, 0:20–1:30 factory run (tickets claimed, a gate failing and
-  the retry fixing it, pairing), 1:30–2:40 tool demo, 2:40–3:00 what it shows. Narration via ElevenLabs.
-  Assembly: **HyperFrames** (Apache 2.0) rendered locally with its CLI, in a separate `video/` folder
-  outside this repo. No HeyGen account or connector needed. Needs Node ≥ 22.19 (have 26.13) and
-  FFmpeg (have 9.0.2). Skills: `pnpm dlx hyperframes skills update` (core set matching the CLI).
-- Push to a new **public** GitHub repo (ask first), scan for secrets before pushing, add the
-  link + video on Classroom.
+## Timeline
+
+| When | Work |
+|---|---|
+| Fri night | This plan; stage B usage capture (confirm CLI fields), gate leak fix |
+| Sat 09-12 | bench target + tickets + hidden tests; Docker build; first A/B/C round starts |
+| Sat 12-20 | runs continue; analytics + dashboard; second round |
+| Sun 09-13 | README; Option 3 script + video |
+| Sun 13-19 | Option 2 video (record, narrate, render) |
+| Sun 19-20 | secret scan, push public, submit both |
 
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
-| Lane usage limits hit mid-run | Cooldown handling already exists; tickets are small; worst case finish by hand |
-| Option 3 video due in the same window | Option 3 video script after the clone is accepted; record both Sunday morning |
-| CS573 A4 due 16 Dec | Hard stop on Option 2 polish Sunday 20:00 |
-| Viva: "did you build this?" | He must be able to explain the dispatcher, gates, protect rules and DF-5 design |
-| Python 3.14 on this machine | Pin 3.12 with `uv` for app dependencies |
-| Groq key in the repo | `.env` gitignored; secret scan before the first push |
+| Teacher says it does not fit Option 2 | Fallback: the bench CSV tool is the deliverable |
+| Lane usage limits mid-experiment | Small target, one round first, cooldown handling exists |
+| CLI JSON lacks token fields | Confirm first thing; fall back to cost from the CLI or to estimates, labelled |
+| n = 2 proves nothing | Say "pilot"; show the spread, not just means |
+| Docker image breaks | All conditions without Docker; sandbox shown separately |
+| CS573 A4 due 16 Dec | Hard stop Sunday 20:00 |
+| Viva: "did you build this?" | He explains the gate, protect rules, sandbox flags, experiment design, Beta prior |
 
-## Open questions
+## Open
 
-- Who writes Phase A: him (viva value) or Claude (time)?
-- Video naming for two options: ask the teacher.
-- Dataset for `data/sample.csv`: pick a small public one with numbers, categories and a date column.
+- Teacher's answers: fit + video names.
+- Who writes stages B-D: so far Claude wrote stage A.
