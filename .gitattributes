@@ -1,0 +1,7 @@
+# Same line endings for everyone, so Windows and Linux machines and CI agree.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ogg binary
+*.wav binary
+*.glb binary

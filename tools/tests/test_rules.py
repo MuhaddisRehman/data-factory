@@ -1,0 +1,227 @@
+"""Unit tests for gate rules, scheduling rules and queue parsing. Run: python -m unittest -v"""
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+
+import gate  # noqa: E402
+from tools.factory.model import Ticket, blockers, build_prompt, lost_claim_race, pick_ticket  # noqa: E402
+from tools.factory.queues import (  # noqa: E402
+    YamlQueue,
+    parse_description,
+    parse_factory_comments,
+    ticket_from_issue,
+)
+
+LANE = {"takes": ["easy", "medium"]}
+
+
+class ProtectRules(unittest.TestCase):
+    def test_human_work_may_change_anything(self):
+        self.assertEqual(gate.protect_violations(None, ["tools/gate.py", "tests/x.py"]), [])
+
+    def test_impl_may_not_touch_tests(self):
+        problems = gate.protect_violations("impl", ["app/a.py", "tests/test_a.py"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("tests/test_a.py", problems[0])
+
+    def test_tests_may_only_touch_tests(self):
+        problems = gate.protect_violations("tests", ["tests/test_a.py", "app/a.py"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("app/a.py", problems[0])
+
+    def test_agents_may_not_edit_their_own_rules(self):
+        for path in ("tools/gate.py", ".github/workflows/gates.yml", "AGENTS.md", "factory.yaml", "pyproject.toml"):
+            self.assertTrue(gate.protect_violations("impl", [path]), path)
+
+    def test_commit_kind_trailer_beats_branch_name(self):
+        tests_branch = "agent/claude/GAME-2-tests"
+        self.assertEqual(gate.commit_kind("GAME-1: x\n\nAgent-Kind: impl\n", tests_branch), "impl")
+        self.assertEqual(gate.commit_kind("agent committed by itself", tests_branch), "tests")
+        self.assertIsNone(gate.commit_kind("human fix", "feature/menu"))
+
+    def test_short_output_keeps_failures(self):
+        text = "\n".join([f"line {i}" for i in range(100)] + ["FAIL test_a.py::test_x: expected 1, got 2"])
+        self.assertIn("FAIL test_a.py", gate._short(text))
+        self.assertLess(len(gate._short(text).splitlines()), 40)
+
+
+class Scheduling(unittest.TestCase):
+    def tickets(self):
+        return [
+            Ticket(key="G-1", summary="impl", difficulty="medium", files=["a.py"]),
+            Ticket(key="G-2", summary="tests", difficulty="easy", kind="tests", covers="G-1", files=["test_a.py"]),
+            Ticket(key="G-3", summary="hard", difficulty="hard", files=["b.py"]),
+            Ticket(key="G-4", summary="after", difficulty="easy", depends_on=["G-1"], files=["c.py"]),
+        ]
+
+    def test_picks_first_ready_ticket_the_lane_can_take(self):
+        self.assertEqual(pick_ticket(self.tickets(), "gemini", LANE).key, "G-1")
+
+    def test_hard_ticket_waits_for_a_capable_lane(self):
+        ts = self.tickets()[2:3]
+        self.assertIsNone(pick_ticket(ts, "gemini", LANE))
+        self.assertEqual(pick_ticket(ts, "claude", {"takes": ["hard"]}).key, "G-3")
+
+    def test_forced_lane(self):
+        t = Ticket(key="G-9", summary="x", lane="claude")
+        self.assertIsNone(pick_ticket([t], "gemini", {"takes": ["medium"]}))
+        self.assertEqual(pick_ticket([t], "claude", {"takes": []}).key, "G-9")
+
+    def test_tests_wait_for_build_and_need_another_vendor(self):
+        ts = {t.key: t for t in self.tickets()}
+        self.assertIn("waiting for G-1 to be built", blockers(ts["G-2"], ts, "gemini"))
+        ts["G-1"].status, ts["G-1"].built_lane = "built", "claude"
+        self.assertTrue(blockers(ts["G-2"], ts, "claude"))  # same vendor refused
+        self.assertEqual(blockers(ts["G-2"], ts, "gemini"), [])
+
+    def test_dependency_must_be_merged(self):
+        ts = {t.key: t for t in self.tickets()}
+        self.assertIn("waiting for G-1 to merge", blockers(ts["G-4"], ts, "gemini"))
+        ts["G-1"].status = "done"
+        self.assertEqual(blockers(ts["G-4"], ts, "gemini"), [])
+
+    def test_shared_files_block_parallel_work(self):
+        a = Ticket(key="G-1", summary="", files=["x.py"], status="in_progress", claimed_by="friend")
+        b = Ticket(key="G-5", summary="", files=["x.py", "y.py"])
+        self.assertIsNone(pick_ticket([a, b], "gemini", LANE))
+
+    def test_earlier_claim_wins_the_race(self):
+        a = Ticket(key="G-1", summary="", files=["x.py"], status="in_progress", claimed_at="2026-10-30T10:00:00.1Z")
+        b = Ticket(key="G-5", summary="", files=["x.py"], status="in_progress", claimed_at="2026-10-30T10:00:00.2Z")
+        self.assertEqual(lost_claim_race(b, [a, b]).key, "G-1")
+        self.assertIsNone(lost_claim_race(a, [a, b]))
+
+    def test_prompt_carries_rules_and_failure(self):
+        t = Ticket(key="G-1", summary="armor", files=["a.py"], acceptance=["armor reduces damage"])
+        prompt = build_prompt(t, last_failure="[test] FAILED")
+        for needle in ("AGENTS.md", "Do not edit anything in tests/", "armor reduces damage", "[test] FAILED"):
+            self.assertIn(needle, prompt)
+
+
+class YamlQueueTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "tickets.yaml"
+        self.path.write_text("tickets:\n  - key: G-1\n    summary: one\n    status: todo\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_only_one_of_many_simultaneous_claims_wins(self):
+        queue = YamlQueue(self.path)
+        ticket = queue.tickets()[0]
+        wins = []
+
+        def claim(worker):
+            if queue.claim(Ticket(key=ticket.key, summary=""), worker, "lane"):
+                wins.append(worker)
+
+        threads = [threading.Thread(target=claim, args=(f"w{i}",)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(wins), 1)
+        self.assertEqual(queue.tickets()[0].claimed_by, wins[0])
+
+    def test_release_clears_claim_and_keeps_extra_fields(self):
+        queue = YamlQueue(self.path)
+        t = queue.claim(queue.tickets()[0], "me", "claude")
+        queue.release(t, "built", branch="agent/claude/G-1-impl", built_lane="claude")
+        fresh = queue.tickets()[0]
+        self.assertEqual((fresh.status, fresh.claimed_by, fresh.built_lane), ("built", "", "claude"))
+
+
+class JiraParsing(unittest.TestCase):
+    def test_description_sections(self):
+        text = "Make armor work.\nFiles: app/a.py, app/b.py\nAcceptance:\n- one\n- two\nNotes:\n- ignored"
+        self.assertEqual(parse_description(text),
+                         {"files": ["app/a.py", "app/b.py"], "acceptance": ["one", "two"]})
+
+    def test_first_claim_wins_until_released(self):
+        comments = [
+            "[factory] worker=alice lane=claude at=2026-10-30T10:00:00.1Z",
+            "[factory] worker=bob lane=gemini at=2026-10-30T10:00:00.2Z",
+            "[factory] branch=agent/claude/G-1-impl",
+        ]
+        state = parse_factory_comments(comments)
+        self.assertEqual((state["worker"], state["branch"]), ("alice", "agent/claude/G-1-impl"))
+        state = parse_factory_comments(comments + ["[factory] released", "[factory] worker=bob lane=gemini at=x"])
+        self.assertEqual(state["worker"], "bob")
+
+    def test_issue_to_ticket(self):
+        adf = {"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Files: app/a.py"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "Acceptance:"}]},
+            {"type": "bulletList", "content": [{"type": "listItem", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "armor works"}]}]}]},
+        ]}
+        issue = {"key": "G-7", "fields": {
+            "summary": "Armor", "labels": ["factory", "difficulty:hard", "kind:impl", "lane:claude"],
+            "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+            "description": adf,
+            "comment": {"comments": [{"body": {"type": "doc", "content": [{"type": "paragraph", "content": [
+                {"type": "text", "text": "[factory] worker=alice lane=claude at=t1"}]}]}}]},
+        }}
+        t = ticket_from_issue(issue, {"todo": "To Do", "in_progress": "In Progress", "review": "In Review"})
+        self.assertEqual((t.status, t.difficulty, t.lane, t.claimed_by), ("in_progress", "hard", "claude", "alice"))
+        self.assertEqual((t.files, t.acceptance), (["app/a.py"], ["armor works"]))
+
+    def test_statuses_outside_the_flow_are_never_picked(self):
+        statuses = {"todo": "To Do", "in_progress": "In Progress", "review": "In Review"}
+        idea = {"key": "K-1", "fields": {"summary": "x", "labels": ["factory"],
+                "status": {"name": "Idea", "statusCategory": {"key": "new"}}}}
+        self.assertEqual(ticket_from_issue(idea, statuses).status, "other")
+        todo = {"key": "K-2", "fields": {"summary": "x", "labels": ["factory"],
+                "status": {"name": "To Do", "statusCategory": {"key": "indeterminate"}}}}
+        self.assertEqual(ticket_from_issue(todo, statuses).status, "todo")
+
+
+class StackProfile(unittest.TestCase):
+    """The factory is not tied to one stack: folders and checks come from factory.yaml."""
+
+    def test_custom_tests_dir_drives_protect_rules(self):
+        problems = gate.protect_violations("impl", ["game/tests/test_a.gd", "tests/x.py"], "game/tests")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("game/tests/test_a.gd", problems[0])
+        problems = gate.protect_violations("tests", ["game/tests/test_a.gd", "game/a.gd"], "game/tests/")
+        self.assertEqual([p.split(":")[0] for p in problems], ["game/a.gd"])
+
+    def test_custom_tests_dir_drives_prompt(self):
+        t = Ticket(key="G-2", summary="tests", kind="tests", files=["game/tests/test_a.gd"])
+        self.assertIn("Edit only files in game/tests/.", build_prompt(t, tests_dir="game/tests/"))
+        impl = Ticket(key="G-1", summary="impl", files=["game/a.gd"])
+        self.assertIn("Do not edit anything in game/tests/.", build_prompt(impl, tests_dir="game/tests/"))
+
+    def test_profile_defaults_and_trailing_slash(self):
+        from tools.factory.config import stack_profile
+
+        self.assertEqual(stack_profile({})["tests_dir"], "tests/")
+        self.assertEqual(stack_profile({"stack": {"tests_dir": "spec"}})["tests_dir"], "spec/")
+
+    def test_personal_file_cannot_change_the_stack(self):
+        from tools.factory.config import load_config
+
+        root = Path(tempfile.mkdtemp())
+        (root / "factory.yaml").write_text("stack:\n  tests_dir: tests/\nworker: shared\n")
+        (root / "lanes.local.yaml").write_text("stack:\n  tests_dir: anything/\nworker: me\n")
+        config = load_config(root)
+        self.assertEqual((config["stack"]["tests_dir"], config["worker"]), ("tests/", "me"))
+
+    def test_check_passes_and_fails_on_exit_code_and_markers(self):
+        ok = {"name": "ok", "run": ["{python}", "-c", "print('fine')"]}
+        failing = {"name": "bad", "run": ["{python}", "-c", "raise SystemExit(3)"]}
+        marked = {"name": "marked", "run": ["{python}", "-c", "print('SCRIPT ERROR: x')"]}
+        self.assertTrue(gate.run_check(ok, ("SCRIPT ERROR",)))
+        self.assertFalse(gate.run_check(failing, ()))
+        self.assertFalse(gate.run_check(marked, ("SCRIPT ERROR",)))
+
+
+if __name__ == "__main__":
+    unittest.main()

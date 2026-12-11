@@ -1,0 +1,89 @@
+# Shared factory settings. Committed to git, and protected: agent branches may not edit it.
+# Each person keeps personal settings in lanes.local.yaml (gitignored), created by: python tools/doctor.py
+# lanes.local.yaml overrides this file key by key, except `stack`, which only this file sets.
+
+# The stack profile: where code and tests live, and the checks `python tools/gate.py all` runs, in order.
+# Swap this block to point the factory at another stack (docs/stacks/godot.yaml is a Godot example).
+# `{python}` is replaced with the interpreter running the gate.
+stack:
+  name: python
+  source_dir: app/
+  tests_dir: tests/
+  error_markers: ["Traceback (most recent call last)"]
+  checks:
+    - name: lint
+      run: ["{python}", "-m", "ruff", "check", "app", "tests"]
+      fix: "{python} -m ruff check --fix app tests"
+    - name: format
+      run: ["{python}", "-m", "ruff", "format", "--check", "app", "tests"]
+      fix: "{python} -m ruff format app tests"
+    - name: test
+      run: ["{python}", "-m", "pytest", "-q", "tests"]
+    - name: smoke
+      run: ["{python}", "-m", "app.smoke"]
+
+# Who this machine is. Shown on claimed tickets so everyone sees who is working on what.
+worker: "set-me"
+
+# Where tickets come from: "yaml" (solo, file in this repo) or "jira" (needed for 2+ people).
+queue: yaml
+yaml_queue_path: tickets.yaml
+
+jira:
+  base_url: ""        # e.g. https://your-site.atlassian.net
+  project: ""
+  # Credentials come from env vars, never from files: JIRA_EMAIL and JIRA_API_TOKEN.
+  status_todo: "To Do"
+  status_in_progress: "In Progress"
+  status_review: "In Review"
+
+# Where per-ticket git worktrees go (outside the repo folder).
+worktrees_dir: "../data-factory-worktrees"
+
+# Team-wide brake: stop claiming while this many agent PRs are open (needs the gh CLI).
+max_open_agent_prs: 3
+
+# Attempts per ticket (first try + repairs) before handing it back to a human.
+max_attempts: 2
+
+# Seconds between queue checks when lanes are idle.
+poll_seconds: 60
+
+# {base} = the branch the ticket started from (main, or the impl branch for a tests ticket).
+gate_command: ["{python}", "tools/gate.py", "all", "--base", "{base}"]
+
+# Optional per-lane `timeout_minutes` (default 30). Git remote and main branch names:
+remote: origin
+main_branch: main
+
+# A lane = one AI worker. `enabled: false` here; each person enables the lanes they pay for.
+# {prompt} is replaced with the ticket prompt. Check each CLI's --help on your machine:
+# these flags follow each tool's docs but CLIs change between versions.
+# Add `isolation: docker` to a lane to run it in a container that only sees the ticket's worktree
+# (docs/DOCKER.md).
+lanes:
+  claude:
+    enabled: false
+    takes: [hard, medium]
+    command: ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"]
+    limit_patterns: ["usage limit", "limit reached", "rate limit"]
+    cooldown_minutes: 60
+  gemini:
+    enabled: false
+    takes: [medium, easy]
+    command: ["gemini", "-p", "{prompt}", "--approval-mode", "auto_edit"]
+    limit_patterns: ["quota", "RESOURCE_EXHAUSTED", "429"]
+    cooldown_minutes: 60
+  codex:
+    enabled: false
+    takes: [medium, easy]
+    command: ["codex", "exec", "--full-auto", "{prompt}"]
+    limit_patterns: ["usage limit", "rate limit"]
+    cooldown_minutes: 60
+  local:
+    enabled: false
+    takes: [easy]
+    # Any local agent CLI that can edit files. Example uses Codex's local-model mode with Ollama.
+    command: ["codex", "exec", "--oss", "-m", "qwen3.5:9b", "--full-auto", "{prompt}"]
+    limit_patterns: []
+    cooldown_minutes: 5

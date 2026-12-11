@@ -1,0 +1,133 @@
+"""Tickets and the pure scheduling rules. No I/O here, so every rule is unit-tested."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+ACTIVE = "in_progress"
+
+
+@dataclass
+class Ticket:
+    key: str
+    summary: str
+    status: str = "todo"
+    difficulty: str = "medium"
+    kind: str = "impl"
+    files: list[str] = field(default_factory=list)
+    acceptance: list[str] = field(default_factory=list)
+    depends_on: list[str] = field(default_factory=list)
+    covers: str = ""
+    lane: str = ""
+    claimed_by: str = ""
+    claimed_lane: str = ""
+    claimed_at: str = ""
+    branch: str = ""
+    built_lane: str = ""
+    note: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Ticket":
+        known = {f for f in cls.__dataclass_fields__}
+        clean = {k: v for k, v in data.items() if k in known and v is not None}
+        for list_key in ("files", "acceptance", "depends_on"):
+            if isinstance(clean.get(list_key), str):
+                clean[list_key] = [clean[list_key]]
+        return cls(**clean)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items() if v not in ("", [], None)}
+
+
+def branch_name(ticket: Ticket, lane: str) -> str:
+    return f"agent/{lane}/{ticket.key}-{ticket.kind}"
+
+
+def lane_may_take(ticket: Ticket, lane_name: str, lane: dict[str, Any]) -> bool:
+    if ticket.lane:
+        return ticket.lane == lane_name
+    return ticket.difficulty in (lane.get("takes") or [])
+
+
+def files_overlap(a: Ticket, b: Ticket) -> bool:
+    return bool(set(a.files) & set(b.files))
+
+
+def blockers(ticket: Ticket, by_key: dict[str, Ticket], lane_name: str) -> list[str]:
+    """Reasons this ticket cannot start on this lane right now. Empty list = ready."""
+    reasons = []
+    for dep in ticket.depends_on:
+        if dep not in by_key:
+            reasons.append(f"depends on unknown {dep}")
+        elif by_key[dep].status != "done":
+            reasons.append(f"waiting for {dep} to merge")
+    if ticket.covers:
+        covered = by_key.get(ticket.covers)
+        if covered is None:
+            reasons.append(f"covers unknown {ticket.covers}")
+        elif covered.status != "built":
+            reasons.append(f"waiting for {ticket.covers} to be built")
+        elif covered.built_lane == lane_name:
+            reasons.append(f"{ticket.covers} was built by {lane_name}; tests need a different vendor")
+    for other in by_key.values():
+        if other.key != ticket.key and other.status == ACTIVE and files_overlap(ticket, other):
+            reasons.append(f"shares files with {other.key}, in progress by {other.claimed_by}")
+    return reasons
+
+
+def pick_ticket(tickets: list[Ticket], lane_name: str, lane: dict[str, Any]) -> Ticket | None:
+    """First ready ticket in queue order (queue order = priority)."""
+    by_key = {t.key: t for t in tickets}
+    for ticket in tickets:
+        if ticket.status == "todo" and lane_may_take(ticket, lane_name, lane):
+            if not blockers(ticket, by_key, lane_name):
+                return ticket
+    return None
+
+
+def lost_claim_race(mine: Ticket, tickets: list[Ticket]) -> Ticket | None:
+    """After claiming, another person may have claimed an overlapping ticket at the same moment.
+    The earlier claim wins (ties go to the smaller key). Returns the winner if we lost."""
+    for other in tickets:
+        if other.key == mine.key or other.status != ACTIVE or not files_overlap(mine, other):
+            continue
+        if (other.claimed_at, other.key) < (mine.claimed_at, mine.key):
+            return other
+    return None
+
+
+def covering_ticket(built: Ticket, tickets: list[Ticket]) -> Ticket | None:
+    for ticket in tickets:
+        if ticket.covers == built.key and ticket.status in ("todo", ACTIVE):
+            return ticket
+    return None
+
+
+def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: str = "",
+                 tests_dir: str = "tests/") -> str:
+    lines = [
+        f"# Ticket {ticket.key}: {ticket.summary}",
+        "",
+        "Follow AGENTS.md in the repository root. It overrides anything below.",
+        "",
+        f"Kind: {ticket.kind}",
+    ]
+    if ticket.kind == "tests":
+        lines.append(f"Edit only files in {tests_dir}. Do not change application code.")
+        if covered:
+            lines.append(f"You are writing tests for {covered.key} ({covered.summary}), already implemented here.")
+    else:
+        lines.append(f"Do not edit anything in {tests_dir}.")
+    if ticket.files:
+        lines += ["", "Files:"] + [f"- {f}" for f in ticket.files]
+    if ticket.acceptance:
+        lines += ["", "Acceptance:"] + [f"- {a}" for a in ticket.acceptance]
+    lines += ["", "Before finishing, run: python tools/gate.py all"]
+    if last_failure:
+        lines += ["", "Your previous attempt failed these gates. Fix the cause:", "```", last_failure, "```"]
+    return "\n".join(lines) + "\n"
+
+
+def matches_limit(output: str, patterns: list[str]) -> bool:
+    lowered = output.lower()
+    return any(p.lower() in lowered for p in patterns)
