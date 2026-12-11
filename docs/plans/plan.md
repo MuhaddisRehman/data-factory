@@ -26,24 +26,36 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
 ## Status
 
 - **Stage A, done** (commit `7f9c19b`): factory ported from game-factory and made stack-neutral
-  (stack profile in `factory.yaml`, `docs/stacks/godot.yaml`), 36 factory tests + gate pass.
+  (stack profile in `factory.yaml`, `docs/stacks/godot.yaml`).
 - **Plan reframed** (commit `39934c1`): token measurement, A/B/C experiment, sandbox, README sections.
-- **Stage B: not started.** No remote yet (private local repo only).
+- **Stage B, done** (Fri 2026-12-11, commits `a7f7d52`, `e201886`). 59 factory tests + gate pass.
+  - One real run each of claude 2.1.345 and codex-cli 0.174.0 (same one-line bug fix), raw output
+    saved in `tools/tests/fixtures/`. Claude: 6 fresh in / 95,863 cache read / 38,440 cache write /
+    253 out, **$0.33 reported**. Codex (`gpt-6-luna`): 41,074 in **including** 34,688 cached, 185 out,
+    **no cost and no model name printed**.
+  - `tools/factory/usage.py` normalises both; every `runs.jsonl` row now has input / cached /
+    cache_write / output / reasoning tokens, `cost_usd`, `cost_source` (reported | estimated | null),
+    `model`, `gate_failures`. Lane key `usage_format` (claude-json | codex-jsonl), optional `prices`.
+  - Gate leak fixed: agents run only `gate.py test`; the factory runs the stack's `fix` commands and
+    the full gate itself (0 tokens).
+  - Limit patterns on JSON lanes now match only stderr and error events (no false cooldowns).
+- No remote yet (private local repo only).
 
 ### Resume here (next session)
 
-1. **Ask first:** stage B step 1 makes one short real run each of `claude -p ... --output-format json`
-   and `codex exec --json` (uses subscription quota). Save both raw outputs as parser fixtures in
-   `tools/tests/fixtures/`, then write `tools/factory/usage.py` from the real field names.
-2. Gate leak fix in `AGENTS.md` (step 2 still says `gate.py all`).
-3. Still undecided: who writes stages B-D (Claude wrote stage A; he must be able to explain the
+1. **Verify Codex prices** from OpenAI's official pricing page (for the model in `~/.codex/config.toml`,
+   now `gpt-6-luna`) and add `prices:` to the codex lane; pin the model with `-m` in both lane commands
+   so all conditions use the same models.
+2. **Stage C prep:** `bench/target/` (starter CSV profiler + its `AGENTS.md`), `tickets.yaml`,
+   `goal.md`, and `bench/hidden_tests/` written **before** any run. Then `bench/run.py`.
+3. Still undecided: who writes stages C-D (Claude wrote A and B; he must be able to explain the
    experiment design and the Beta prior in a viva).
 
 **How to check the repo still works:**
 
 ```
 uv sync
-uv run python -m unittest discover -s tools/tests -t .   # 36 tests
+uv run python -m unittest discover -s tools/tests -t .   # 59 tests
 uv run python tools/gate.py all                          # lint, format, test, smoke
 uv run python tools/doctor.py                            # creates lanes.local.yaml: delete it after
 ```
@@ -51,7 +63,9 @@ uv run python tools/doctor.py                            # creates lanes.local.y
 **Gotchas found so far:** run everything through `uv run` (system python lacks PyYAML); the engine
 accepts `python` or `{python}` in `gate_command`; Docker image `factory-lane` is not built yet;
 `gemini` and `ollama` are not installed, so only the claude and codex lanes are usable; all lanes are
-`enabled: false` in `factory.yaml` until stage C.
+`enabled: false` in `factory.yaml` until stage C; **codex-cli 0.174 removed `--full-auto`** (lanes
+now use `--sandbox workspace-write`); `codex exec` waits on an open stdin, so `run_cmd` closes it;
+Codex's exact usage-limit error event is not seen yet (filter keeps any `*error*`/`*failed*` event).
 
 **Outside this repo:** Option 3 (algo-steps, github.com/MuhaddisRehman/algo-steps) is pushed but waits
 for his acceptance before any video script. Deadline not yet confirmed on Classroom (university
@@ -158,7 +172,7 @@ data-factory/
 
 | When | Work |
 |---|---|
-| Fri night | This plan (done); stage B usage capture (confirm CLI fields), gate leak fix |
+| Fri night | This plan (done); stage B usage capture (done), gate leak fix (done) |
 | Sat 09-12 | bench target + tickets + hidden tests; Docker build; first A/B/C round starts |
 | Sat 12-20 | runs continue; analytics + dashboard; second round |
 | Sun 09-13 | README; Option 3 script + video |
@@ -171,7 +185,7 @@ data-factory/
 |---|---|
 | Teacher says it does not fit Option 2 | Fallback: the bench CSV tool is the deliverable |
 | Lane usage limits mid-experiment | Small target, one round first, cooldown handling exists |
-| CLI JSON lacks token fields | Confirm first thing; fall back to cost from the CLI or to estimates, labelled |
+| CLI JSON lacks token fields | Confirmed both have tokens; Codex has no cost: estimate from verified prices, labelled |
 | n = 2 proves nothing | Say "pilot"; show the spread, not just means |
 | Docker image breaks | All conditions without Docker; sandbox shown separately |
 | CS573 A4 due 16 Dec | Hard stop Sunday 20:00 |
@@ -180,4 +194,5 @@ data-factory/
 ## Open
 
 - Teacher's answers: fit + video names.
-- Who writes stages B-D: so far Claude wrote stage A.
+- Who writes stages C-D: so far Claude wrote stages A and B.
+- Codex prices (verify from primary source before adding `prices:`).
