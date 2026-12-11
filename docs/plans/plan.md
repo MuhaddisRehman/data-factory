@@ -27,6 +27,35 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
 
 - **Stage A, done** (commit `7f9c19b`): factory ported from game-factory and made stack-neutral
   (stack profile in `factory.yaml`, `docs/stacks/godot.yaml`), 36 factory tests + gate pass.
+- **Plan reframed** (commit `39934c1`): token measurement, A/B/C experiment, sandbox, README sections.
+- **Stage B: not started.** No remote yet (private local repo only).
+
+### Resume here (next session)
+
+1. **Ask first:** stage B step 1 makes one short real run each of `claude -p ... --output-format json`
+   and `codex exec --json` (uses subscription quota). Save both raw outputs as parser fixtures in
+   `tools/tests/fixtures/`, then write `tools/factory/usage.py` from the real field names.
+2. Gate leak fix in `AGENTS.md` (step 2 still says `gate.py all`).
+3. Still undecided: who writes stages B-D (Claude wrote stage A; he must be able to explain the
+   experiment design and the Beta prior in a viva).
+
+**How to check the repo still works:**
+
+```
+uv sync
+uv run python -m unittest discover -s tools/tests -t .   # 36 tests
+uv run python tools/gate.py all                          # lint, format, test, smoke
+uv run python tools/doctor.py                            # creates lanes.local.yaml: delete it after
+```
+
+**Gotchas found so far:** run everything through `uv run` (system python lacks PyYAML); the engine
+accepts `python` or `{python}` in `gate_command`; Docker image `factory-lane` is not built yet;
+`gemini` and `ollama` are not installed, so only the claude and codex lanes are usable; all lanes are
+`enabled: false` in `factory.yaml` until stage C.
+
+**Outside this repo:** Option 3 (algo-steps, github.com/MuhaddisRehman/algo-steps) is pushed but waits
+for his acceptance before any video script. Deadline not yet confirmed on Classroom (university
+account not signed into Chrome). Video tooling: HyperFrames (local) + ElevenLabs plugin (signed in).
 
 ## Repo layout (target)
 
@@ -129,7 +158,7 @@ data-factory/
 
 | When | Work |
 |---|---|
-| Fri night | This plan; stage B usage capture (confirm CLI fields), gate leak fix |
+| Fri night | This plan (done); stage B usage capture (confirm CLI fields), gate leak fix |
 | Sat 09-12 | bench target + tickets + hidden tests; Docker build; first A/B/C round starts |
 | Sat 12-20 | runs continue; analytics + dashboard; second round |
 | Sun 09-13 | README; Option 3 script + video |
