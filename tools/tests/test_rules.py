@@ -196,6 +196,11 @@ class StackProfile(unittest.TestCase):
     def test_custom_tests_dir_drives_prompt(self):
         t = Ticket(key="G-2", summary="tests", kind="tests", files=["game/tests/test_a.gd"])
         self.assertIn("Edit only files in game/tests/.", build_prompt(t, tests_dir="game/tests/"))
+
+    def test_prompt_asks_for_the_test_gate_only(self):
+        prompt = build_prompt(Ticket(key="G-1", summary="s"))
+        self.assertIn("python tools/gate.py test", prompt)
+        self.assertNotIn("gate.py all", prompt)
         impl = Ticket(key="G-1", summary="impl", files=["game/a.gd"])
         self.assertIn("Do not edit anything in game/tests/.", build_prompt(impl, tests_dir="game/tests/"))
 

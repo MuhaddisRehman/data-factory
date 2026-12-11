@@ -123,6 +123,34 @@ def parse_codex(output: str) -> Usage:
 PARSERS = {"claude-json": parse_claude, "codex-jsonl": parse_codex}
 
 
+def limit_text(output: str, usage_format: str | None) -> str:
+    """The part of a lane's output where a usage-limit message can appear.
+
+    With JSON output the stream also carries the agent's own work (command output, file contents,
+    its messages), and a test that prints "rate limit" must not put the lane to sleep for an hour.
+    So for a JSON lane only these count: lines that are not JSON (stderr), a claude result marked
+    `is_error`, and codex events whose type names an error or a failure. Plain output is kept whole.
+    """
+    if usage_format not in PARSERS:
+        return output
+    parts = []
+    for line in output.splitlines():
+        stripped = line.strip()
+        try:
+            event = json.loads(stripped) if stripped.startswith("{") else None
+        except json.JSONDecodeError:
+            event = None
+        if not isinstance(event, dict):
+            parts.append(line)
+            continue
+        event_type = str(event.get("type", ""))
+        if event_type == "result" and event.get("is_error"):
+            parts += [str(event.get("result", "")), str(event.get("api_error_status") or "")]
+        elif "error" in event_type or "failed" in event_type:
+            parts.append(stripped)
+    return "\n".join(parts)
+
+
 def estimate_cost(usage: Usage, prices: dict[str, float]) -> Usage:
     """Fills in cost from the lane's `prices` (USD per million tokens: input, cached_input,
     cache_write, output) when the CLI did not report one. A missing price counts as unknown,

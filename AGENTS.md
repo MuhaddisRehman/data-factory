@@ -17,8 +17,9 @@ It is the single source of truth: `CLAUDE.md` and `GEMINI.md` only point here.
 
 1. Read `.factory/task.md`: its **Files** and **Acceptance** sections. Change only the files listed
    unless a change elsewhere is unavoidable; say so in your summary if it is.
-2. Run `python tools/gate.py all` before you finish. Your work is not done until it passes.
-   Formatting failures: run `python -m ruff format app tests` and `python -m ruff check --fix app tests`.
+2. Run `python tools/gate.py test` before you finish. Do not run the other gates: after you finish,
+   the factory formats the code and runs every gate itself (this costs no tokens), and if one fails
+   it gives you back only the failure. Working outside the factory? Run `python tools/gate.py all`.
 3. Finish with a short summary: what changed, what you were unsure about.
 
 ## Hard rules

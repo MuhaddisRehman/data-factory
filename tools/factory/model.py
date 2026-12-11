@@ -122,7 +122,9 @@ def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: st
         lines += ["", "Files:"] + [f"- {f}" for f in ticket.files]
     if ticket.acceptance:
         lines += ["", "Acceptance:"] + [f"- {a}" for a in ticket.acceptance]
-    lines += ["", "Before finishing, run: python tools/gate.py all"]
+    lines += ["", "Before finishing, run: python tools/gate.py test",
+              "Do not run the other gates: the factory formats your code and runs every gate after you "
+              "finish, and gives you back only what failed."]
     if last_failure:
         lines += ["", "Your previous attempt failed these gates. Fix the cause:", "```", last_failure, "```"]
     return "\n".join(lines) + "\n"

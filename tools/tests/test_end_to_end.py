@@ -172,6 +172,15 @@ class TwoPeopleOneQueue(unittest.TestCase):
         self.assertEqual(row["output_tokens"], 7)
         self.assertEqual((row["cost_usd"], row["cost_source"]), (0.25, "reported"))
 
+    def test_factory_runs_the_stack_fix_commands_before_committing(self):
+        d, _ = self.dispatcher("muhaddis", "claude", "claude", ["medium"])
+        fix = "{python} -c \"open('app/fixed_by_factory.txt', 'w').write('x')\""
+        d.config["stack"] = {"checks": [{"name": "format", "run": ["true"], "fix": fix}]}
+        d.step("claude")
+        show = subprocess.run(["git", "show", "--stat", "agent/claude/GAME-1-impl"], cwd=self.clone,
+                              capture_output=True, text=True)
+        self.assertIn("app/fixed_by_factory.txt", show.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

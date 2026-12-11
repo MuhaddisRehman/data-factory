@@ -9,7 +9,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from tools.factory.usage import Usage, estimate_cost, lane_usage, parse_claude, parse_codex  # noqa: E402
+from tools.factory.usage import (  # noqa: E402
+    Usage,
+    estimate_cost,
+    lane_usage,
+    limit_text,
+    parse_claude,
+    parse_codex,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CLAUDE_OUTPUT = (FIXTURES / "claude-print-json.json").read_text(encoding="utf-8")
@@ -93,6 +100,32 @@ class Totals(unittest.TestCase):
         reported = Usage(cost_usd=0.1, cost_source="reported", found=True)
         estimated = Usage(cost_usd=0.2, cost_source="estimated", found=True)
         self.assertEqual((reported + estimated).cost_source, "estimated")
+
+
+class LimitText(unittest.TestCase):
+    def test_codex_command_output_mentioning_a_limit_is_ignored(self):
+        event = ('{"type":"item.completed","item":{"type":"command_execution",'
+                 '"aggregated_output":"test_rate_limit PASSED: usage limit reached"}}')
+        self.assertNotIn("limit", limit_text(event, "codex-jsonl"))
+
+    def test_codex_error_events_and_stderr_are_kept(self):
+        output = 'Error: usage limit reached\n{"type":"turn.failed","error":{"message":"rate limit"}}'
+        text = limit_text(output, "codex-jsonl")
+        self.assertIn("usage limit reached", text)
+        self.assertIn("rate limit", text)
+
+    def test_claude_result_text_counts_only_when_it_is_an_error(self):
+        ok = '{"type":"result","is_error":false,"result":"Handled the rate limit case."}'
+        failed = '{"type":"result","is_error":true,"result":"Claude usage limit reached"}'
+        self.assertNotIn("limit", limit_text(ok, "claude-json"))
+        self.assertIn("usage limit reached", limit_text(failed, "claude-json"))
+
+    def test_lane_without_json_output_is_searched_whole(self):
+        self.assertEqual(limit_text("anything rate limit", None), "anything rate limit")
+
+    def test_real_successful_runs_show_no_limit_text(self):
+        self.assertEqual(limit_text(CLAUDE_OUTPUT, "claude-json").strip(), "")
+        self.assertEqual(limit_text(CODEX_OUTPUT, "codex-jsonl").strip(), "")
 
 
 class LaneConfig(unittest.TestCase):

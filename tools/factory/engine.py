@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from .model import (
     pick_ticket,
 )
 from .queues import now_iso
-from .usage import Usage, lane_usage
+from .usage import Usage, lane_usage, limit_text
 
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
@@ -168,6 +169,8 @@ class Dispatcher:
         gate_cmd = [sys.executable if part in ("python", "{python}") else part.replace("{base}", self._ref(base_branch))
                     for part in self.config.get("gate_command", [])]
         lane_cmd = [part.replace("{prompt}", LANE_INSTRUCTION) for part in lane["command"]]
+        fix_cmds = [[sys.executable if part == "{python}" else part for part in shlex.split(check["fix"])]
+                    for check in stack_profile(self.config)["checks"] if check.get("fix")]
         timeout = int(lane.get("timeout_minutes", 30)) * 60
 
         for attempts in range(1, max_attempts + 1):
@@ -184,12 +187,14 @@ class Dispatcher:
                 code, out = self.runner(lane_cmd, path, timeout)
             attempt_usage = lane_usage(out, lane)
             usage = attempt_usage if usage is None else usage + attempt_usage
-            if matches_limit(out, lane.get("limit_patterns") or []):
+            if matches_limit(limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []):
                 minutes = int(lane.get("cooldown_minutes", 60))
                 self.cooldown_until[lane_name] = time.monotonic() + minutes * 60
                 outcome = "quota"
                 self.log(lane_name, f"hit its usage limit; cooling down {minutes} min")
                 break
+            for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
+                self.runner(fix, path, 300)
             self._git(["add", "-A"], path)
             if self._git(["diff", "--cached", "--quiet"], path)[0] == 0:
                 last_failure = f"The lane made no file changes (exit {code}). Output tail:\n{out[-800:]}"
