@@ -10,7 +10,14 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import gate  # noqa: E402
-from tools.factory.model import Ticket, blockers, build_prompt, lost_claim_race, pick_ticket  # noqa: E402
+from tools.factory.model import (  # noqa: E402
+    Ticket,
+    blockers,
+    build_prompt,
+    gate_failure_summary,
+    lost_claim_race,
+    pick_ticket,
+)
 from tools.factory.queues import (  # noqa: E402
     YamlQueue,
     parse_description,
@@ -196,6 +203,12 @@ class StackProfile(unittest.TestCase):
     def test_custom_tests_dir_drives_prompt(self):
         t = Ticket(key="G-2", summary="tests", kind="tests", files=["game/tests/test_a.gd"])
         self.assertIn("Edit only files in game/tests/.", build_prompt(t, tests_dir="game/tests/"))
+
+    def test_gate_failure_summary_names_checks_and_first_reason(self):
+        output = ("stack: python\n[lint] FAILED  (fix with: ruff)\nF821 Undefined name `x`\n"
+                  "[test] FAILED\n[smoke] ok  fine\nGATES FAILED")
+        self.assertEqual(gate_failure_summary(output), "lint, test (F821 Undefined name `x`)")
+        self.assertEqual(gate_failure_summary("[lint] ok\nGATES PASSED"), "")
 
     def test_prompt_asks_for_the_test_gate_only(self):
         prompt = build_prompt(Ticket(key="G-1", summary="s"))

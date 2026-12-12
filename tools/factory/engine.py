@@ -19,6 +19,7 @@ from .model import (
     branch_name,
     build_prompt,
     covering_ticket,
+    gate_failure_summary,
     lost_claim_race,
     matches_limit,
     pick_ticket,
@@ -210,7 +211,8 @@ class Dispatcher:
                 break
             last_failure = gout[-2000:]
             gate_failures += 1
-            self.log(lane_name, f"{ticket.key} attempt {attempts}: gates failed")
+            why = gate_failure_summary(gout)
+            self.log(lane_name, f"{ticket.key} attempt {attempts}: gates failed" + (f": {why}" if why else ""))
 
         result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets)
         self._git(["worktree", "remove", "--force", str(path)], self.root)

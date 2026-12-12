@@ -1,0 +1,35 @@
+data-factory: Proprietary License
+
+Copyright (c) 2026 Muhaddis Rehman. All rights reserved.
+
+This software, including its source code, documentation, configuration files and any other
+material in this repository (the "Software"), is the property of Muhaddis Rehman (the "Owner").
+
+1. No rights without permission. Nothing in this repository grants you a license. You may not
+   use, run, copy, modify, merge, publish, distribute, sublicense, sell, host as a service, or
+   create derivative works of the Software, in whole or in part, unless the Owner has given you
+   permission in writing (a "Licensed User").
+
+2. Licensed Users. A Licensed User may install and run the Software for the purpose and period
+   the Owner's written permission states. Unless that permission says otherwise, a Licensed User
+   may not share the Software or access to it with anyone else, may not copy its code into other
+   projects, and may not use it to build a competing product. Permission ends when the Owner
+   withdraws it; the Licensed User must then delete every copy.
+
+3. Your own accounts. The Software runs third-party AI tools (such as Claude Code or Codex) using
+   the Licensed User's own subscriptions and logins. Each Licensed User is responsible for their
+   own accounts, their providers' terms, and any costs those providers charge.
+
+4. Viewing and assessment. Because the repository may be publicly visible, anyone may view it
+   through the hosting site's own features as that site's terms allow. Viewing grants no other
+   right. The instructors and examiners of the course this work was submitted to may view, run
+   and evaluate the Software for grading that course.
+
+5. Third-party components. Libraries the Software depends on are not part of the Software and
+   keep their own licenses.
+
+6. No warranty. The Software is provided "as is", without warranty of any kind. The Owner is not
+   liable for any claim, damage or other liability arising from the Software or its use,
+   including charges made by AI providers.
+
+For permission, contact the Owner through the repository's GitHub profile.

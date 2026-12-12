@@ -130,6 +130,22 @@ def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: st
     return "\n".join(lines) + "\n"
 
 
+def gate_failure_summary(gate_output: str) -> str:
+    """One line for the log: which gates failed and the first line of the first reason,
+    e.g. "lint (F821 Undefined name `x`)". Empty if no gate reported FAILED."""
+    lines = gate_output.splitlines()
+    failed, reason = [], ""
+    for index, line in enumerate(lines):
+        if line.startswith("[") and "] FAILED" in line:
+            failed.append(line[1:line.index("]")])
+            following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+            if not reason and following and not following.startswith("["):
+                reason = following
+    if not failed:
+        return ""
+    return ", ".join(failed) + (f" ({reason})" if reason else "")
+
+
 def matches_limit(output: str, patterns: list[str]) -> bool:
     lowered = output.lower()
     return any(p.lower() in lowered for p in patterns)

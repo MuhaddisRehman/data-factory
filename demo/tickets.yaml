@@ -1,0 +1,37 @@
+# Demo tickets: a tiny CSV profiler built by two simulated lanes. Used by `data-factory demo`.
+# Each impl ticket is covered by a tests ticket that a different lane must write.
+tickets:
+  - key: DEMO-1
+    summary: Count missing values per column
+    difficulty: medium
+    kind: impl
+    lane: sim-claude
+    files: [app/profiling.py]
+    acceptance: ["count_missing(frame) returns {column name: number of missing values}"]
+    status: todo
+  - key: DEMO-2
+    summary: Tests for missing-value counts
+    difficulty: easy
+    kind: tests
+    covers: DEMO-1
+    lane: sim-codex
+    files: [tests/test_profiling.py]
+    acceptance: ["covers an all-missing column and an empty frame"]
+    status: todo
+  - key: DEMO-3
+    summary: Numeric summary per column
+    difficulty: medium
+    kind: impl
+    lane: sim-codex
+    files: [app/summary.py]
+    acceptance: ["numeric_summary(frame) returns mean, min and max for each numeric column"]
+    status: todo
+  - key: DEMO-4
+    summary: Tests for the numeric summary
+    difficulty: easy
+    kind: tests
+    covers: DEMO-3
+    lane: sim-claude
+    files: [tests/test_summary.py]
+    acceptance: ["text columns are left out", "a single row works"]
+    status: todo

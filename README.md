@@ -1,3 +1,165 @@
 # data-factory
 
-An AI data-science tool built by a multi-agent software factory. Work in progress: see `docs/plans/plan.md`.
+**Hand coding tickets to the AI coding subscriptions you already pay for, check every result with
+tests that cost no tokens, and measure what each subscription really costs per finished ticket.**
+
+> **Proprietary software.** Copyright (c) 2026 Muhaddis Rehman. All rights reserved.
+> You may use it only with the owner's written permission. Seeing this repository does not give
+> you a license. See [LICENSE](LICENSE).
+
+## What it does
+
+You write tickets: small, testable pieces of work. data-factory gives each ticket to one of your
+AI coding tools (Claude Code, Codex, and others: these are called **lanes**). Each lane works in
+its own git worktree. When it finishes, the factory runs the project's own checks: lint, format,
+tests, a smoke run, and a rule that agents may not change the tests they are graded by. These
+checks are plain programs, so they cost **no AI tokens**. If a check fails, only the failure goes
+back to the agent for one retry. A ticket that passes becomes a branch ready for review.
+
+Every run is logged as data: lane, ticket, attempts, gate failures, tokens by kind (fresh input,
+cache reads, cache writes, output) and cost. `data-factory stats` shows which subscription earns
+its keep.
+
+```
+tickets.yaml ──> lanes (your claude, your codex, ...) ──> one git worktree per ticket
+                                                              │
+                         retry with the failure  <── fail ── gates (0 tokens)
+                                                              │ pass
+                                    review branch  <──────────┘    + one row in .factory/runs.jsonl
+```
+
+**Your subscriptions, your logins.** data-factory never holds an API key or a shared account.
+Each lane runs the official CLI on your computer, logged in as you, and uses your plan's limits.
+
+## Requirements
+
+- Linux, macOS or Windows (WSL 2 recommended on Windows)
+- [Git](https://git-scm.com)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs Python 3.12 for you.
+- To run real lanes: at least one AI coding CLI, logged in with your own account, such as
+  [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or
+  [Codex CLI](https://github.com/openai/codex) (`codex`). The demo needs neither.
+
+## Quick start: try it in two minutes, no subscription needed
+
+With access granted by the owner:
+
+```bash
+git clone https://github.com/MuhaddisRehman/data-factory.git
+cd data-factory
+uv sync
+uv run data-factory demo
+```
+
+The demo copies the project to a temporary folder and runs the **real** factory there with two
+**simulated** lanes, `sim-claude` and `sim-codex`. They build a small CSV profiler from four
+tickets. You will see:
+
+- both lanes claim tickets at the same time;
+- the lint gate catch a bug (an undefined name) in `sim-codex`'s first attempt, and the retry fix it;
+- each tests ticket written by the *other* lane than the code it tests;
+- a board and a per-lane table with runs, pass rate, gate failures, tokens and cost.
+
+The simulated lanes do no AI work and their token counts are made up; everything else is real.
+The demo never changes your clone. It prints the folder it built, so you can look around:
+`git -C <folder> log --all --oneline --graph` shows one branch per ticket.
+
+## Use it with your own subscriptions
+
+1. **Log in to your CLIs** once, as you normally would: `claude` and/or `codex login`.
+2. **Run the setup check:**
+   ```bash
+   uv run data-factory doctor
+   ```
+   The first run creates `lanes.local.yaml`. It holds your personal settings, stays on your
+   computer and is never committed.
+3. **Turn on your lanes** in `lanes.local.yaml`:
+   ```yaml
+   lanes:
+     claude:
+       enabled: true
+     codex:
+       enabled: true
+   ```
+   Run `doctor` again until it prints `All set`.
+4. **Write tickets** in `tickets.yaml` (format below), then:
+   ```bash
+   uv run data-factory plan         # who would take what, and why a ticket is blocked
+   uv run data-factory run --once   # work until every lane is idle
+   uv run data-factory status       # the ticket board
+   uv run data-factory stats        # runs, pass rate, gate failures, tokens and cost per lane
+   ```
+
+Real lanes spend your plan's usage. When a lane hits its limit, the factory puts the ticket back
+in the queue and rests that lane (`cooldown_minutes`).
+
+### Tickets
+
+```yaml
+tickets:
+  - key: CSV-1
+    summary: Count missing values per column
+    difficulty: medium          # lanes take the difficulties listed in their `takes`
+    kind: impl                  # impl tickets may not edit tests/
+    files: [app/profiling.py]
+    acceptance: ["count_missing(frame) returns {column: missing count}"]
+    status: todo
+  - key: CSV-2
+    summary: Tests for missing-value counts
+    kind: tests                 # tests tickets may only edit tests/
+    covers: CSV-1               # written by a different lane than the one that built CSV-1
+    files: [tests/test_profiling.py]
+    status: todo
+```
+
+`demo/tickets.yaml` is a complete example.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `data-factory demo [--dir DIR]` | Simulated lanes on a throwaway copy; no subscription, no tokens |
+| `data-factory doctor` | Setup check; creates your `lanes.local.yaml` |
+| `data-factory plan` | What each lane would pick now, and why other tickets are blocked |
+| `data-factory run [--once] [--lanes claude,codex]` | Run the enabled lanes |
+| `data-factory status` | Ticket board |
+| `data-factory stats` | Per lane: runs, passed, pass rate, tries, gate failures, limit hits, tokens, cost |
+| `data-factory gate [all\|lint\|format\|test\|smoke\|protect]` | The deterministic checks, 0 tokens |
+
+Run each command as `uv run data-factory ...`, or activate `.venv` first.
+
+## Configuration
+
+- `factory.yaml` holds the shared settings: the **stack profile** (where code and tests live, and
+  which checks the gate runs), the lanes and their commands, attempts and timeouts. Swap the
+  `stack` block to use the factory on another kind of project; `docs/stacks/godot.yaml` is an example.
+- `lanes.local.yaml` holds personal overrides: which lanes you enable, your worker name.
+- Lane keys: `usage_format` (`claude-json` or `codex-jsonl`) makes runs log tokens and cost.
+  `prices` (USD per million tokens) estimates the cost when a CLI reports none, as Codex does;
+  those rows are marked `cost_source: estimated`.
+
+## Safety
+
+Lanes run AI agents that edit files and run commands. By default each lane works only inside its
+own git worktree, but the CLI itself runs as you. For stronger isolation, run lanes in Docker
+(`isolation: docker`; see [docs/DOCKER.md](docs/DOCKER.md)). Then the agent sees only the
+ticket's worktree, without your home folder or SSH keys. The network stays open because the
+agent needs its API.
+
+## Development
+
+```bash
+uv run python -m unittest discover -s tools/tests -t .   # factory tests
+uv run data-factory gate all                             # lint, format, tests, smoke, protect
+```
+
+## Status
+
+Work in progress (CS591 final project). Planned next: a dashboard for the run data, and an
+experiment comparing one agent, the factory with one vendor, and the factory with two vendors
+on the same hidden test suite. See `docs/plans/plan.md`.
+
+## License
+
+Proprietary. Copyright (c) 2026 Muhaddis Rehman. All rights reserved. Use requires the owner's
+written permission; see [LICENSE](LICENSE). Third-party libraries keep their own licenses.

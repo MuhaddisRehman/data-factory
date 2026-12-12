@@ -115,7 +115,7 @@ def main() -> int:
     else:
         check(f"solo queue: {config.get('yaml_queue_path', 'tickets.yaml')}", True)
 
-    print("\n" + ("All set. Try: python tools/gate.py all, then python -m tools.factory plan"
+    print("\n" + ("All set. Try: data-factory gate all, then data-factory plan"
                   if not problems else f"{problems} thing(s) to fix above."))
     return 1 if problems else 0
 

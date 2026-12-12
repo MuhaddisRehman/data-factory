@@ -1,11 +1,16 @@
-"""Factory dispatcher CLI.
+"""data-factory: hand coding tickets to your own AI subscriptions, check the work, measure the cost.
 
-    python -m tools.factory plan             # what each lane would do now, and why tickets are blocked
-    python -m tools.factory run              # run all enabled lanes until Ctrl+C
-    python -m tools.factory run --once       # work until every lane is idle, then exit
-    python -m tools.factory run --lanes claude,gemini
-    python -m tools.factory status           # ticket board
-    python -m tools.factory stats            # pass rate per lane (use it to decide which subscriptions earn their keep)
+    data-factory demo                 # try it: simulated lanes on a throwaway copy, no subscription
+    data-factory doctor               # one-time setup check; creates your lanes.local.yaml
+    data-factory plan                 # what each lane would do now, and why tickets are blocked
+    data-factory run                  # run all enabled lanes until Ctrl+C
+    data-factory run --once           # work until every lane is idle, then exit
+    data-factory run --lanes claude,codex
+    data-factory status               # ticket board
+    data-factory stats                # pass rate, tokens and cost per lane
+    data-factory gate [all|test|...]  # the deterministic checks (0 tokens)
+
+`python -m tools.factory ...` works the same way.
 """
 from __future__ import annotations
 
@@ -43,6 +48,19 @@ def cmd_status(config: dict) -> None:
         print(f"  {t.key:10} {t.status:12} {t.kind:6} {t.difficulty:7} {t.summary}{who}")
 
 
+def _total_tokens(row: dict) -> int:
+    return sum(row.get(field) or 0 for field in ("input_tokens", "cached_tokens", "cache_write_tokens",
+                                                  "output_tokens"))
+
+
+def _cost(rows: list[dict]) -> str:
+    costs = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
+    if not costs:
+        return "-"
+    unknown = len(rows) - len(costs)
+    return f"${sum(costs):.2f}" + (f" (+{unknown} unknown)" if unknown else "")
+
+
 def cmd_stats(config: dict) -> None:
     path = Path(config["root"]) / ".factory" / "runs.jsonl"
     if not path.exists():
@@ -52,14 +70,33 @@ def cmd_stats(config: dict) -> None:
     by_lane: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         by_lane[row["lane"]].append(row)
-    print(f"  {'lane':8} {'runs':>5} {'passed':>7} {'rate':>6} {'avg tries':>10} {'quota hits':>11}")
+    print(f"  {'lane':10} {'runs':>5} {'passed':>7} {'rate':>6} {'avg tries':>10} {'gate fails':>11} "
+          f"{'quota hits':>11} {'tokens':>10}  cost")
     for lane, items in sorted(by_lane.items()):
         passed = sum(1 for r in items if r["outcome"] in ("review", "built"))
         quota = sum(1 for r in items if r["outcome"] == "quota")
         worked = [r for r in items if r["outcome"] != "quota"]
         rate = f"{passed / len(worked):.0%}" if worked else "-"
         tries = f"{sum(r['attempts'] for r in worked) / len(worked):.1f}" if worked else "-"
-        print(f"  {lane:8} {len(items):>5} {passed:>7} {rate:>6} {tries:>10} {quota:>11}")
+        gate_fails = sum(r.get("gate_failures") or 0 for r in items)
+        tokens = sum(_total_tokens(r) for r in items)
+        print(f"  {lane:10} {len(items):>5} {passed:>7} {rate:>6} {tries:>10} {gate_fails:>11} "
+              f"{quota:>11} {tokens:>10,}  {_cost(items)}")
+
+
+def cmd_demo(target: Path | None) -> None:
+    from .demo import demo_config, run_demo
+
+    project = run_demo(target)
+    config = demo_config(project)
+    print("\nTicket board:")
+    cmd_status(config)
+    print("\nPer lane (token counts and costs are simulated in the demo):")
+    cmd_stats(config)
+    print(f"\nEverything the factory did is in {project}")
+    print("  git -C <that folder> log --all --oneline --graph   # one branch per ticket")
+    print("  .factory/runs.jsonl                                 # one row per ticket run")
+    print("\nTo use your own subscriptions: data-factory doctor (see README.md).")
 
 
 def main() -> None:
@@ -71,7 +108,21 @@ def main() -> None:
     sub.add_parser("plan")
     sub.add_parser("status")
     sub.add_parser("stats")
+    sub.add_parser("doctor")
+    demo = sub.add_parser("demo", help="simulated lanes on a throwaway copy; no subscription needed")
+    demo.add_argument("--dir", type=Path, default=None, help="empty folder to build the demo in")
+    gate = sub.add_parser("gate", add_help=False)
+    gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.command == "doctor":
+        from tools import doctor
+        raise SystemExit(doctor.main())
+    if args.command == "gate":
+        from tools import gate as gate_module
+        raise SystemExit(gate_module.main(args.gate_args))
+    if args.command == "demo":
+        cmd_demo(args.dir)
+        return
     config = load_config()
     if args.command == "run":
         only = [n.strip() for n in args.lanes.split(",") if n.strip()]
