@@ -52,13 +52,14 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
   recommendation) and `analytics/dashboard.py` (`data-factory dashboard`, light theme, small
   multiples, tables). 84 tests + gate pass.
 - **README results section** written (pilot caveat, list-price note).
-- Not done: Docker sandbox (stage E), second A/B/C round. No remote yet.
+- Not done: Docker sandbox (stage E), second A/B/C round.
 
 ### Resume here (next session)
 
-1. **Secret scan** before going public: `.env`, `lanes.local.yaml`, tokens, Jira URLs, personal
-   email, absolute home paths in `data/bench/` (`workspace` field points at `/tmp`).
-2. **Ask** before creating the public repo `github.com/MuhaddisRehman/data-factory` and pushing.
+1. ~~Secret scan~~ **done** (Sat 2026-12-12): no keys, `.env` or `lanes.local.yaml` in tree or history;
+   commit emails rewritten to the GitHub no-reply address (hashes changed).
+2. ~~Public repo~~ **done**: https://github.com/MuhaddisRehman/data-factory, `main` pushed.
+   `.claude/` (pickup skill) stays untracked on purpose.
 3. **Video (3 min):** demo run, a real bench run, the dashboard. ElevenLabs narration with a ready-made
    professional voice, **Julian - Warm, Articulate and Engaging**, voice_id `9IzcwKmvwJcw58h3KnlH`
    (a different voice from the Option 3 video; own cloned voice only if time is left),
