@@ -10,6 +10,7 @@
     data-factory stats                # pass rate, tokens and cost per lane
     data-factory gate [all|test|...]  # the deterministic checks (0 tokens)
     data-factory bench A|B|C          # the experiment (uses your subscriptions; --dry-run does not)
+    data-factory dashboard            # the results in the browser (Streamlit)
 
 `python -m tools.factory ...` works the same way.
 """
@@ -115,6 +116,7 @@ def main() -> None:
     bench = sub.add_parser("bench", help="run one experiment condition and score it with the hidden tests")
     bench.add_argument("condition", choices=["A", "B", "C"])
     bench.add_argument("--dry-run", action="store_true", help="simulated agents: no subscription, no tokens")
+    sub.add_parser("dashboard", help="open the results dashboard in your browser")
     gate = sub.add_parser("gate", add_help=False)
     gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -124,6 +126,16 @@ def main() -> None:
     if args.command == "gate":
         from tools import gate as gate_module
         raise SystemExit(gate_module.main(args.gate_args))
+    if args.command == "dashboard":
+        import subprocess
+        import sys
+
+        from .config import ROOT
+
+        dashboard = ROOT / "analytics" / "dashboard.py"
+        # Light theme: the chart colours are validated against a light surface.
+        raise SystemExit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(dashboard),
+                                          "--theme.base", "light", "--browser.gatherUsageStats", "false"]))
     if args.command == "bench":
         from .bench import run_condition
 

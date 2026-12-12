@@ -1,0 +1,1 @@
+{"lane": "claude", "ticket": "ALL", "attempts": 1, "exit_code": 0, "outcome": "passed", "gate_failures": 0, "seconds": 35, "input_tokens": 10, "cached_tokens": 236839, "cache_write_tokens": 56136, "output_tokens": 4024, "reasoning_tokens": 71, "cost_usd": 0.5769757999999999, "cost_source": "reported", "model": "claude-opus-5-5", "found": true}

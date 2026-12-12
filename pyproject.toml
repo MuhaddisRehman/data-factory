@@ -24,7 +24,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["tools", "app"]
+packages = ["tools", "app", "analytics"]
 
 [dependency-groups]
 dev = [
