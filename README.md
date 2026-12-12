@@ -125,6 +125,8 @@ tickets:
 | `data-factory status` | Ticket board |
 | `data-factory stats` | Per lane: runs, passed, pass rate, tries, gate failures, limit hits, tokens, cost |
 | `data-factory gate [all\|lint\|format\|test\|smoke\|protect]` | The deterministic checks, 0 tokens |
+| `data-factory bench A\|B\|C [--dry-run]` | One experiment run, judged by the hidden tests (see Results) |
+| `data-factory dashboard` | Opens the results dashboard in your browser |
 
 Run each command as `uv run data-factory ...`, or activate `.venv` first.
 
@@ -153,11 +155,43 @@ uv run python -m unittest discover -s tools/tests -t .   # factory tests
 uv run data-factory gate all                             # lint, format, tests, smoke, protect
 ```
 
-## Status
+## Results: a first A/B/C pilot
 
-Work in progress (CS591 final project). Planned next: a dashboard for the run data, and an
-experiment comparing one agent, the factory with one vendor, and the factory with two vendors
-on the same hidden test suite. See `docs/plans/plan.md`.
+The same goal (two library functions and their tests, from `demo/tickets.yaml`) was built three
+ways, and each result was judged by the same 9 hidden tests in `bench/hidden_tests/`. The agents
+never see those tests: they were written before any run and are copied in only after the work ends.
+
+| Condition | Setup | Hidden tests | Wall time | Cost |
+|---|---|---|---|---|
+| **A** | one Claude session, whole goal as one prompt, no factory | 9/9 | 35 s | $0.58 |
+| **B** | factory, 4 tickets, two Claude lanes | 9/9 | 51 s | $1.80 |
+| **C** | factory, 4 tickets, Claude + Codex (tests written by the other vendor) | 9/9 | 67 s | $0.98 |
+
+Models: `claude-opus-5-5` and `gpt-6-luna`, pinned for every condition. Gate failures: 0 in all three.
+
+What this pilot suggests:
+
+- **Splitting the goal into tickets cost about 3x more** (A vs B) with no gain on this goal. Each
+  ticket is a fresh agent session that reads the project again: 237K cached Claude tokens in A,
+  711K in B.
+- **Giving half the tickets to a second vendor cut that cost by about 46%** (B vs C).
+- **The gates caught nothing here**, because the goal is small and precisely specified. The demo
+  (`data-factory demo`) shows a gate catching a bug and the retry fixing it.
+
+Read these numbers with care:
+
+- **n = 1 per condition.** This is a pilot, not proof; one more run could change the order.
+- **Cost is a list-price equivalent, not a bill.** On a subscription a run uses part of your plan.
+  Claude reports its cost; Codex prints none, so its cost is estimated from OpenAI's published API
+  prices (in `factory.yaml`) and marked `estimated` in the data.
+- **Tokens are not added across vendors**: they count tokens differently. Compare cost instead.
+
+The raw rows are in `data/bench/`. `data-factory dashboard` shows them with a per-lane table and a
+recommendation: each lane's pass rate as a Beta(1,1) posterior, (passes + 1) / (runs + 2), and
+the expected cost per success, mean cost / posterior pass rate.
+
+To repeat the experiment on your own subscriptions: `uv run data-factory bench A` (then `B`, `C`).
+Add `--dry-run` to check the pipeline with simulated agents first; it spends no tokens.
 
 ## License
 

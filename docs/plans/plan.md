@@ -39,37 +39,53 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
   - Gate leak fixed: agents run only `gate.py test`; the factory runs the stack's `fix` commands and
     the full gate itself (0 tokens).
   - Limit patterns on JSON lanes now match only stderr and error events (no false cooldowns).
-- No remote yet (private local repo only).
+- **Packaging, done** (Sat 2026-12-12, commit `7c59105`): `data-factory` console command, a
+  no-subscription demo (`data-factory demo`, simulated lanes in a throwaway copy, shows a gate
+  catching a typo and the retry fixing it), proprietary `LICENSE` (Muhaddis Rehman), README rewrite.
+- **Stage C, done (reduced)** (commits `aa309cf`, `a4a30a2`): `tools/factory/bench.py`, goal taken
+  from `demo/tickets.yaml` (no separate `bench/target/`), 9 hidden tests in `bench/hidden_tests/`
+  written before any run. Models pinned (`claude-opus-5-5`, `gpt-6-luna`). Codex prices verified
+  2026-12-12 (input $0.10, cached $0.01, output $0.50 per 1M).
+- **First real A/B/C round** (Sat 14:03): all 9/9 hidden tests; A $0.58 / 35 s, B $1.80 / 51 s,
+  C $0.98 / 67 s; 0 gate failures. Splitting cost 3.1x (A vs B); Codex cut B's cost ~46%.
+- **Stage D, done** (commit `19111fb`): `analytics/stats.py` (condition summary, Beta(1,1) lane
+  recommendation) and `analytics/dashboard.py` (`data-factory dashboard`, light theme, small
+  multiples, tables). 84 tests + gate pass.
+- **README results section** written (pilot caveat, list-price note).
+- Not done: Docker sandbox (stage E), second A/B/C round. No remote yet.
 
 ### Resume here (next session)
 
-1. **Verify Codex prices** from OpenAI's official pricing page (for the model in `~/.codex/config.toml`,
-   now `gpt-6-luna`) and add `prices:` to the codex lane; pin the model with `-m` in both lane commands
-   so all conditions use the same models.
-2. **Stage C prep:** `bench/target/` (starter CSV profiler + its `AGENTS.md`), `tickets.yaml`,
-   `goal.md`, and `bench/hidden_tests/` written **before** any run. Then `bench/run.py`.
-3. Still undecided: who writes stages C-D (Claude wrote A and B; he must be able to explain the
-   experiment design and the Beta prior in a viva).
+1. **Secret scan** before going public: `.env`, `lanes.local.yaml`, tokens, Jira URLs, personal
+   email, absolute home paths in `data/bench/` (`workspace` field points at `/tmp`).
+2. **Ask** before creating the public repo `github.com/MuhaddisRehman/data-factory` and pushing.
+3. **Video (3 min):** demo run, a real bench run, the dashboard. ElevenLabs narration with a ready-made
+   professional voice, **Julian - Warm, Articulate and Engaging**, voice_id `9IzcwKmvwJcw58h3KnlH`
+   (a different voice from the Option 3 video; own cloned voice only if time is left),
+   HyperFrames in `05FinalProject/video-option2/`, reusing the pipeline of `05FinalProject/algo-steps-video/`
+   (`scripts/build.mjs`, `mix.mjs`, `capture.mjs`). Name `firstname_rollnumber.mp4` (wait for teacher's reply).
+4. Optional if quota and time allow: second A/B/C round (ask first: it spends quota).
+5. Submit the repo link and the mp4 on Classroom by Sun 20:00.
 
 **How to check the repo still works:**
 
 ```
 uv sync
-uv run python -m unittest discover -s tools/tests -t .   # 59 tests
-uv run python tools/gate.py all                          # lint, format, test, smoke
-uv run python tools/doctor.py                            # creates lanes.local.yaml: delete it after
+uv run python -m unittest discover -s tools/tests -t .   # 84 tests
+uv run data-factory gate all                             # lint, format, test, smoke
+uv run data-factory demo                                 # no tokens
+uv run data-factory bench C --dry-run                    # no tokens
 ```
 
-**Gotchas found so far:** run everything through `uv run` (system python lacks PyYAML); the engine
-accepts `python` or `{python}` in `gate_command`; Docker image `factory-lane` is not built yet;
-`gemini` and `ollama` are not installed, so only the claude and codex lanes are usable; all lanes are
-`enabled: false` in `factory.yaml` until stage C; **codex-cli 0.174 removed `--full-auto`** (lanes
-now use `--sandbox workspace-write`); `codex exec` waits on an open stdin, so `run_cmd` closes it;
-Codex's exact usage-limit error event is not seen yet (filter keeps any `*error*`/`*failed*` event).
+**Gotchas found so far:** run everything through `uv run` (system python lacks PyYAML); `doctor`
+creates `lanes.local.yaml` (delete it after); Docker image `factory-lane` is not built; `gemini` and
+`ollama` are not installed; all lanes are `enabled: false` in `factory.yaml` (bench sets its own);
+**codex-cli 0.174 removed `--full-auto`** (lanes use `--sandbox workspace-write`); `codex exec` waits
+on an open stdin, so `run_cmd` closes it; the dashboard is forced to light theme (dark text was
+unreadable); stop Streamlit with `pkill -f '[s]treamlit run'`.
 
-**Outside this repo:** Option 3 (algo-steps, github.com/MuhaddisRehman/algo-steps) is pushed but waits
-for his acceptance before any video script. Deadline not yet confirmed on Classroom (university
-account not signed into Chrome). Video tooling: HyperFrames (local) + ElevenLabs plugin (signed in).
+**Outside this repo:** Option 3 (algo-steps, github.com/MuhaddisRehman/algo-steps) is pushed and its
+video is rendered: `05FinalProject/algo-steps-video/renders/muhaddis_mscs26002.mp4` (3:00). Video tooling: HyperFrames (local) + ElevenLabs plugin.
 
 ## Repo layout (target)
 
@@ -173,8 +189,8 @@ data-factory/
 | When | Work |
 |---|---|
 | Fri night | This plan (done); stage B usage capture (done), gate leak fix (done) |
-| Sat 09-12 | bench target + tickets + hidden tests; Docker build; first A/B/C round starts |
-| Sat 12-20 | runs continue; analytics + dashboard; second round |
+| Sat 09-12 | bench + hidden tests (done); packaging + demo (done); Docker build (skipped) |
+| Sat 12-20 | first A/B/C round (done); analytics + dashboard (done); README results (done) |
 | Sun 09-13 | README; Option 3 script + video |
 | Sun 13-19 | Option 2 video (record, narrate, render) |
 | Sun 19-20 | secret scan, push public, submit both |
@@ -194,5 +210,6 @@ data-factory/
 ## Open
 
 - Teacher's answers: fit + video names.
-- Who writes stages C-D: so far Claude wrote stages A and B.
-- Codex prices (verify from primary source before adding `prices:`).
+- Claude wrote stages A-D: he must be able to explain the gates, the bench design (hidden
+  tests, same goal, pinned models) and the Beta prior in a viva.
+- Option 3 (algo-steps) is also due Sun 2026-12-13 23:59 (confirmed 2026-12-12): both videos share Sunday.
