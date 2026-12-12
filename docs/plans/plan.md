@@ -25,10 +25,10 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
 
 ## Status
 
-- **Stage A, done** (commit `7f9c19b`): factory ported from game-factory and made stack-neutral
+- **Stage A, done** (commit `d6be9a6`): factory ported from game-factory and made stack-neutral
   (stack profile in `factory.yaml`, `docs/stacks/godot.yaml`).
-- **Plan reframed** (commit `39934c1`): token measurement, A/B/C experiment, sandbox, README sections.
-- **Stage B, done** (Fri 2026-12-11, commits `a7f7d52`, `e201886`). 59 factory tests + gate pass.
+- **Plan reframed** (commit `9245e24`): token measurement, A/B/C experiment, sandbox, README sections.
+- **Stage B, done** (Fri 2026-12-11, commits `197abde`, `ccc428d`). 59 factory tests + gate pass.
   - One real run each of claude 2.1.345 and codex-cli 0.174.0 (same one-line bug fix), raw output
     saved in `tools/tests/fixtures/`. Claude: 6 fresh in / 95,863 cache read / 38,440 cache write /
     253 out, **$0.33 reported**. Codex (`gpt-6-luna`): 41,074 in **including** 34,688 cached, 185 out,
@@ -39,16 +39,16 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
   - Gate leak fixed: agents run only `gate.py test`; the factory runs the stack's `fix` commands and
     the full gate itself (0 tokens).
   - Limit patterns on JSON lanes now match only stderr and error events (no false cooldowns).
-- **Packaging, done** (Sat 2026-12-12, commit `7c59105`): `data-factory` console command, a
+- **Packaging, done** (Sat 2026-12-12, commit `d11ada9`): `data-factory` console command, a
   no-subscription demo (`data-factory demo`, simulated lanes in a throwaway copy, shows a gate
   catching a typo and the retry fixing it), proprietary `LICENSE` (Muhaddis Rehman), README rewrite.
-- **Stage C, done (reduced)** (commits `aa309cf`, `a4a30a2`): `tools/factory/bench.py`, goal taken
+- **Stage C, done (reduced)** (commits `7f14b4e`, `fda698b`): `tools/factory/bench.py`, goal taken
   from `demo/tickets.yaml` (no separate `bench/target/`), 9 hidden tests in `bench/hidden_tests/`
   written before any run. Models pinned (`claude-opus-5-5`, `gpt-6-luna`). Codex prices verified
   2026-12-12 (input $0.10, cached $0.01, output $0.50 per 1M).
 - **First real A/B/C round** (Sat 14:03): all 9/9 hidden tests; A $0.58 / 35 s, B $1.80 / 51 s,
   C $0.98 / 67 s; 0 gate failures. Splitting cost 3.1x (A vs B); Codex cut B's cost ~46%.
-- **Stage D, done** (commit `19111fb`): `analytics/stats.py` (condition summary, Beta(1,1) lane
+- **Stage D, done** (commit `c130d26`): `analytics/stats.py` (condition summary, Beta(1,1) lane
   recommendation) and `analytics/dashboard.py` (`data-factory dashboard`, light theme, small
   multiples, tables). 84 tests + gate pass.
 - **README results section** written (pilot caveat, list-price note).
