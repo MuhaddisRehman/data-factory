@@ -7,7 +7,7 @@ tickets:
     kind: impl
     lane: sim-claude
     files: [app/profiling.py]
-    acceptance: ["count_missing(frame) returns {column name: number of missing values}"]
+    acceptance: ["count_missing(frame) in app/profiling.py returns {column name: number of missing values} for every column", "an empty frame gives {}"]
     status: todo
   - key: DEMO-2
     summary: Tests for missing-value counts
@@ -24,7 +24,7 @@ tickets:
     kind: impl
     lane: sim-codex
     files: [app/summary.py]
-    acceptance: ["numeric_summary(frame) returns mean, min and max for each numeric column"]
+    acceptance: ["numeric_summary(frame) in app/summary.py returns {column name: {\"mean\": float, \"min\": float, \"max\": float}} for each numeric column", "non-numeric columns are left out; an empty frame gives {}"]
     status: todo
   - key: DEMO-4
     summary: Tests for the numeric summary

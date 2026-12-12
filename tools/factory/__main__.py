@@ -9,6 +9,7 @@
     data-factory status               # ticket board
     data-factory stats                # pass rate, tokens and cost per lane
     data-factory gate [all|test|...]  # the deterministic checks (0 tokens)
+    data-factory bench A|B|C          # the experiment (uses your subscriptions; --dry-run does not)
 
 `python -m tools.factory ...` works the same way.
 """
@@ -111,6 +112,9 @@ def main() -> None:
     sub.add_parser("doctor")
     demo = sub.add_parser("demo", help="simulated lanes on a throwaway copy; no subscription needed")
     demo.add_argument("--dir", type=Path, default=None, help="empty folder to build the demo in")
+    bench = sub.add_parser("bench", help="run one experiment condition and score it with the hidden tests")
+    bench.add_argument("condition", choices=["A", "B", "C"])
+    bench.add_argument("--dry-run", action="store_true", help="simulated agents: no subscription, no tokens")
     gate = sub.add_parser("gate", add_help=False)
     gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -120,6 +124,11 @@ def main() -> None:
     if args.command == "gate":
         from tools import gate as gate_module
         raise SystemExit(gate_module.main(args.gate_args))
+    if args.command == "bench":
+        from .bench import run_condition
+
+        run_condition(args.condition, is_dry_run=args.dry_run)
+        return
     if args.command == "demo":
         cmd_demo(args.dir)
         return

@@ -7,3 +7,6 @@ lanes.local.yaml
 .factory/
 .pytest_cache/
 .ruff_cache/
+# bench dry runs test the pipeline; they are not results
+data/bench/results-dry.jsonl
+data/bench/runs/*-dry.jsonl
