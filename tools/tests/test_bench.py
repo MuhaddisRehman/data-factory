@@ -46,7 +46,10 @@ class Bench(unittest.TestCase):
     def test_tokens_are_kept_per_vendor(self):
         self.assertGreater(self.factory["claude_output_tokens"], 0)
         self.assertGreater(self.factory["codex_output_tokens"], 0)
-        self.assertEqual(self.factory["runs_without_cost"], 2)  # codex reports no cost
+        self.assertEqual(self.factory["runs_without_cost"], 0)  # codex cost estimated from prices
+        runs = (self.results / "runs" / f"{self.factory['run_id']}.jsonl").read_text().splitlines()
+        sources = {json.loads(row)["lane"]: json.loads(row)["cost_source"] for row in runs}
+        self.assertEqual(sources, {"claude": "reported", "codex": "estimated"})
 
     def test_dry_runs_go_to_their_own_file(self):
         rows = (self.results / "results-dry.jsonl").read_text().splitlines()

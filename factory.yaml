@@ -83,7 +83,10 @@ lanes:
     takes: [medium, easy]
     # codex-cli 0.174 removed --full-auto; workspace-write lets it edit only the worktree.
     command: ["codex", "exec", "--json", "--sandbox", "workspace-write", "{prompt}"]
-    usage_format: codex-jsonl   # tokens only; codex prints no cost. Add `prices:` to estimate it.
+    usage_format: codex-jsonl   # tokens only; codex prints no cost, so it is estimated from `prices`
+    # gpt-6-luna standard rates, USD per 1M tokens, from developers.openai.com/api/docs/models/gpt-6-luna
+    # (checked 2026-12-12). Over 272K input tokens per request costs more; tickets stay far below that.
+    prices: {input: 0.10, cached_input: 0.01, cache_write: 0.125, output: 0.50}
     limit_patterns: ["usage limit", "rate limit"]
     cooldown_minutes: 60
   local:

@@ -44,6 +44,8 @@ COPY_IGNORE = shutil.ignore_patterns(
     ".git", ".factory", "__pycache__", ".venv", "*_cache", "lanes.local.yaml", "tickets.yaml*",
     "bench", "solutions", "data", "docs",
 )
+# Pinned so every condition uses the same models; Codex does not print its model name otherwise.
+BENCH_MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6-luna"}
 LANE_TIMEOUT_MINUTES = 15
 MAX_ROUNDS = 6
 JUDGE_TIMEOUT_SECONDS = 300
@@ -95,6 +97,11 @@ def lane_settings(condition: str, is_dry_run: bool) -> dict[str, dict[str, Any]]
                     "cooldown_minutes": real.get("cooldown_minutes", 60), "prices": real.get("prices")}
         if is_dry_run:
             settings["command"] = [sys.executable, str(SIM_AGENT), vendor]
+        else:  # the model flag goes just before the prompt: both CLIs accept it there
+            flag = "--model" if vendor == "claude" else "-m"
+            prompt_at = settings["command"].index("{prompt}")
+            settings["command"] = (settings["command"][:prompt_at] + [flag, BENCH_MODELS[vendor]]
+                                   + settings["command"][prompt_at:])
         return settings
 
     second = "claude" if condition == "B" else "codex"
@@ -116,7 +123,11 @@ def run_factory(project: Path, condition: str, is_dry_run: bool) -> list[dict[st
         if ticket.status in ("review", "built") and ticket.branch:
             _git(["merge", "-q", "--no-edit", ticket.branch], project)
     log = project / ".factory" / "runs.jsonl"
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    for row in rows:  # codex prints no model name; the pinned one is the truth
+        if not row.get("model") and row["lane"].startswith("codex") and not is_dry_run:
+            row["model"] = BENCH_MODELS["codex"]
+    return rows
 
 
 def run_single_agent(project: Path, tickets: list[dict[str, Any]], is_dry_run: bool) -> list[dict[str, Any]]:
