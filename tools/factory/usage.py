@@ -6,6 +6,9 @@ Each CLI reports usage in its own shape (checked against real runs, fixtures in 
   fresh input; cache reads and cache writes are separate fields. `total_cost_usd` is reported.
 - `codex exec --json` prints one JSON event per line. Each `turn.completed` event has a `usage`
   block whose `input_tokens` INCLUDES `cached_input_tokens`. No cost and no model name are printed.
+- `agy -p ... --output-format json` (Antigravity CLI 1.5.3) prints one JSON object with a `status`
+  and a `usage` block. `input_tokens` INCLUDES `cache_read_tokens` (total_tokens = input + output),
+  and `thinking_tokens` is reported beside output. No cost and no model name are printed.
 
 Both are converted to one `Usage` with the same meaning for every field:
 fresh input, cache reads, cache writes, output, reasoning (a part of output, kept for information).
@@ -120,7 +123,25 @@ def parse_codex(output: str) -> Usage:
     return total or Usage()
 
 
-PARSERS = {"claude-json": parse_claude, "codex-jsonl": parse_codex}
+def parse_agy(output: str) -> Usage:
+    """Usage from `agy -p --output-format json`: the last object with a `usage` block."""
+    results = [obj for obj in _json_lines(output) if isinstance(obj.get("usage"), dict)]
+    if not results:
+        return Usage()
+    usage = results[-1]["usage"]
+    all_input = _int(usage, "input_tokens")
+    cached = min(_int(usage, "cache_read_tokens"), all_input)
+    return Usage(
+        input_tokens=all_input - cached,
+        cached_tokens=cached,
+        output_tokens=_int(usage, "output_tokens"),
+        reasoning_tokens=_int(usage, "thinking_tokens"),
+        found=True,
+    )
+
+
+PARSERS = {"claude-json": parse_claude, "codex-jsonl": parse_codex, "agy-json": parse_agy}
+AGY_OK_STATUS = "SUCCESS"
 
 
 def limit_text(output: str, usage_format: str | None) -> str:
@@ -129,7 +150,8 @@ def limit_text(output: str, usage_format: str | None) -> str:
     With JSON output the stream also carries the agent's own work (command output, file contents,
     its messages), and a test that prints "rate limit" must not put the lane to sleep for an hour.
     So for a JSON lane only these count: lines that are not JSON (stderr), a claude result marked
-    `is_error`, and codex events whose type names an error or a failure. Plain output is kept whole.
+    `is_error`, codex events whose type names an error or a failure, and an agy result whose
+    `status` is not SUCCESS. Plain output is kept whole.
     """
     if usage_format not in PARSERS:
         return output
@@ -148,6 +170,9 @@ def limit_text(output: str, usage_format: str | None) -> str:
             parts += [str(event.get("result", "")), str(event.get("api_error_status") or "")]
         elif "error" in event_type or "failed" in event_type:
             parts.append(stripped)
+        elif usage_format == "agy-json" and event.get("status") not in (None, AGY_OK_STATUS):
+            reason = event.get("error") or event.get("response") or ""
+            parts += [str(event.get("status")), str(reason)]
     return "\n".join(parts)
 
 

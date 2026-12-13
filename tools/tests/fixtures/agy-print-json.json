@@ -1,0 +1,1 @@
+{"conversation_id":"ab0943eb-ffe5-43d7-a961-f6991f71897e","status":"SUCCESS","response":"Created [hello.py](file:///work/hello.py) with `add(a, b)`.\n","duration_seconds":8.933233297,"num_turns":1,"usage":{"input_tokens":9546,"output_tokens":261,"thinking_tokens":133,"cache_read_tokens":4837,"total_tokens":9807}}

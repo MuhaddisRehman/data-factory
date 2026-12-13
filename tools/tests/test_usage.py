@@ -1,5 +1,6 @@
 """Token and cost parsing from lane CLI output. The fixtures are raw output from real runs
-(claude 2.1.345, codex-cli 0.174.0) of the same one-line bug fix, captured on 2026-12-11.
+(claude 2.1.345, codex-cli 0.174.0) of the same one-line bug fix, captured on 2026-12-11, and of
+agy 1.5.3 writing a one-function file, captured on 2026-12-13.
 Run: python -m unittest tools.tests.test_usage -v
 """
 import sys
@@ -14,6 +15,7 @@ from tools.factory.usage import (  # noqa: E402
     estimate_cost,
     lane_usage,
     limit_text,
+    parse_agy,
     parse_claude,
     parse_codex,
 )
@@ -21,6 +23,7 @@ from tools.factory.usage import (  # noqa: E402
 FIXTURES = Path(__file__).parent / "fixtures"
 CLAUDE_OUTPUT = (FIXTURES / "claude-print-json.json").read_text(encoding="utf-8")
 CODEX_OUTPUT = (FIXTURES / "codex-exec-json.jsonl").read_text(encoding="utf-8")
+AGY_OUTPUT = (FIXTURES / "agy-print-json.json").read_text(encoding="utf-8")
 CODEX_STDERR = "Reading additional input from stdin...\nWARNING: This thread is configured to ask a human\n"
 
 
@@ -102,6 +105,26 @@ class Totals(unittest.TestCase):
         self.assertEqual((reported + estimated).cost_source, "estimated")
 
 
+class AgyOutput(unittest.TestCase):
+    def test_cached_input_is_split_out_of_input(self):
+        usage = parse_agy(AGY_OUTPUT)
+        self.assertTrue(usage.found)
+        self.assertEqual(usage.input_tokens, 9546 - 4837)
+        self.assertEqual(usage.cached_tokens, 4837)
+        self.assertEqual(usage.output_tokens, 261)
+        self.assertEqual(usage.reasoning_tokens, 133)
+
+    def test_no_cost_is_printed(self):
+        self.assertIsNone(parse_agy(AGY_OUTPUT).cost_usd)
+
+    def test_text_without_a_usage_block_has_no_usage(self):
+        self.assertFalse(parse_agy("jetski: no output produced").found)
+
+    def test_lane_prices_fill_in_agy_cost(self):
+        lane = {"usage_format": "agy-json", "prices": CostEstimate.PRICES}
+        self.assertEqual(lane_usage(AGY_OUTPUT, lane).cost_source, "estimated")
+
+
 class LimitText(unittest.TestCase):
     def test_codex_command_output_mentioning_a_limit_is_ignored(self):
         event = ('{"type":"item.completed","item":{"type":"command_execution",'
@@ -120,12 +143,26 @@ class LimitText(unittest.TestCase):
         self.assertNotIn("limit", limit_text(ok, "claude-json"))
         self.assertIn("usage limit reached", limit_text(failed, "claude-json"))
 
+    def test_agy_response_mentioning_a_limit_is_ignored_when_it_succeeded(self):
+        ok = '{"conversation_id":"c","status":"SUCCESS","response":"Handled the rate limit case."}'
+        self.assertNotIn("limit", limit_text(ok, "agy-json"))
+
+    def test_agy_failed_status_and_stderr_are_kept(self):
+        failed = (
+            'quota exceeded\n'
+            '{"conversation_id":"c","status":"ERROR","error":"RESOURCE_EXHAUSTED"}'
+        )
+        text = limit_text(failed, "agy-json")
+        self.assertIn("quota exceeded", text)
+        self.assertIn("RESOURCE_EXHAUSTED", text)
+
     def test_lane_without_json_output_is_searched_whole(self):
         self.assertEqual(limit_text("anything rate limit", None), "anything rate limit")
 
     def test_real_successful_runs_show_no_limit_text(self):
         self.assertEqual(limit_text(CLAUDE_OUTPUT, "claude-json").strip(), "")
         self.assertEqual(limit_text(CODEX_OUTPUT, "codex-jsonl").strip(), "")
+        self.assertEqual(limit_text(AGY_OUTPUT, "agy-json").strip(), "")
 
 
 class LaneConfig(unittest.TestCase):

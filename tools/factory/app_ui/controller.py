@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..config import enabled_lanes, stack_profile
+from ..config import enabled_lanes, save_lane_enabled, stack_profile
 from ..engine import Dispatcher, docker_command, run_cmd
 from ..model import ACTIVE, Ticket, blockers, lane_may_take, matches_limit
 from ..queues import YamlQueue, make_queue
@@ -98,6 +98,7 @@ class Controller:
         if self.is_running:
             raise RuntimeError("Stop the factory before turning AIs on or off.")
         self.config["lanes"][name]["enabled"] = bool(is_enabled)
+        save_lane_enabled(self.root, name, bool(is_enabled))
 
     # ------------------------------------------------------------------ views
     def lanes_view(self) -> list[dict[str, Any]]:
@@ -328,7 +329,7 @@ class Controller:
 
 def reply_text(output: str) -> str:
     """The AI's own words from a lane's output: the `result` of claude's JSON, codex's agent
-    messages, or the output as it is for a plain-text lane."""
+    messages, the `response` of agy's JSON, or the output as it is for a plain-text lane."""
     parts = []
     for line in output.splitlines():
         stripped = line.strip()
@@ -342,6 +343,8 @@ def reply_text(output: str) -> str:
             continue
         if isinstance(event.get("result"), str):
             parts.append(event["result"])
+        if isinstance(event.get("response"), str) and "conversation_id" in event:
+            parts.append(event["response"])
         item = event.get("item") or {}
         if isinstance(item, dict) and item.get("type") == "agent_message":
             parts.append(str(item.get("text", "")))

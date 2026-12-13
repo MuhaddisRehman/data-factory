@@ -50,6 +50,9 @@ class YamlQueue:
             self.lock_path.unlink(missing_ok=True)
 
     def _read(self) -> dict[str, Any]:
+        """The queue file; a file that does not exist yet is an empty queue."""
+        if not self.path.exists():
+            return {"tickets": []}
         return yaml.safe_load(self.path.read_text(encoding="utf-8")) or {"tickets": []}
 
     def _write(self, data: dict[str, Any]) -> None:

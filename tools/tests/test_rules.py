@@ -149,6 +149,9 @@ class YamlQueueTests(unittest.TestCase):
         self.assertEqual(len(wins), 1)
         self.assertEqual(queue.tickets()[0].claimed_by, wins[0])
 
+    def test_a_queue_file_that_does_not_exist_yet_is_empty(self):
+        self.assertEqual(YamlQueue(Path(self.dir.name) / "missing.yaml").tickets(), [])
+
     def test_release_clears_claim_and_keeps_extra_fields(self):
         queue = YamlQueue(self.path)
         t = queue.claim(queue.tickets()[0], "me", "claude")

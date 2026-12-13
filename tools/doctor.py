@@ -33,6 +33,8 @@ lanes:
     enabled: false
   codex:
     enabled: false
+  antigravity:
+    enabled: false
   local:
     enabled: false
 """

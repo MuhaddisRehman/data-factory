@@ -41,6 +41,57 @@ def load_config(root: Path = ROOT) -> dict[str, Any]:
     return config
 
 
+LANE_INDENT = "  "       # a lane's name under `lanes:` in lanes.local.yaml
+SETTING_INDENT = "    "   # a lane's own settings
+
+
+def _is_top_level(line: str) -> bool:
+    return bool(line.strip()) and not line.startswith(" ")
+
+
+def _ends_lane(line: str) -> bool:
+    """A line that starts the next lane: indented like a lane name, and not a comment."""
+    is_comment = line.lstrip().startswith("#")
+    return bool(line.strip()) and not line.startswith(SETTING_INDENT) and not is_comment
+
+
+def save_lane_enabled(root: Path, lane_name: str, is_enabled: bool) -> None:
+    """Writes `enabled:` for one lane into lanes.local.yaml, so an on/off switch survives a restart.
+
+    Edits only that line (or adds it), keeping the person's comments and every other setting.
+    """
+    path = root / LOCAL_FILE
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    enabled_line = f"{SETTING_INDENT}enabled: {'true' if is_enabled else 'false'}"
+    lane_line = f"{LANE_INDENT}{lane_name}:"
+    lanes_start = next((i for i, line in enumerate(lines) if line.rstrip() == "lanes:"), None)
+    if lanes_start is None:
+        lines += ["", "lanes:", lane_line, enabled_line]
+    else:
+        lanes_end = next(
+            (i for i in range(lanes_start + 1, len(lines)) if _is_top_level(lines[i])), len(lines)
+        )
+        lane_start = next(
+            (i for i in range(lanes_start + 1, lanes_end) if lines[i].rstrip() == lane_line), None
+        )
+        if lane_start is None:
+            lines[lanes_end:lanes_end] = [lane_line, enabled_line]
+        else:
+            lane_end = next(
+                (i for i in range(lane_start + 1, lanes_end) if _ends_lane(lines[i])), lanes_end
+            )
+            enabled_at = next(
+                (i for i in range(lane_start + 1, lane_end)
+                 if lines[i].strip().startswith("enabled:")),
+                None,
+            )
+            if enabled_at is None:
+                lines.insert(lane_start + 1, enabled_line)
+            else:
+                lines[enabled_at] = enabled_line
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def stack_profile(config: dict[str, Any]) -> dict[str, Any]:
     """The project's stack: where code and tests live and which checks the gate runs."""
     profile = _merge(DEFAULT_STACK, config.get("stack") or {})

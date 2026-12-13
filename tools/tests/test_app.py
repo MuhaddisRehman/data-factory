@@ -103,6 +103,10 @@ class Drafting(unittest.TestCase):
         self.assertEqual(reply_text(codex), "hi")
         self.assertEqual(reply_text("plain words"), "plain words")
 
+    def test_reply_text_reads_agy_output(self):
+        agy = json.dumps({"conversation_id": "c", "status": "SUCCESS", "response": "drafted"})
+        self.assertEqual(reply_text(agy), "drafted")
+
 
 class Workspace(unittest.TestCase):
     """A demo project whose first four tickets are already done, so the app starts at DEMO-5."""

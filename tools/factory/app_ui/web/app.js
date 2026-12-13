@@ -10,7 +10,7 @@ const TOAST_MS = 4000;
 const BANNER_MS = 12000;
 const PULSE_MS = 2600;
 const ENTER_CLASS_MS = 700;
-const SERIES_COUNT = 4;
+const SERIES_COUNT = 6;
 const MOMENTS_SHOWN = 60;
 const STICK_TO_BOTTOM_PX = 40;
 const SECONDS_PER_MINUTE = 60;
@@ -18,6 +18,7 @@ const SECONDS_PER_HOUR = 3600;
 const PERCENT = 100;
 const STORAGE_SEEN_LANDING = "handoff.seenLanding";
 const STORAGE_RUN_STARTED = "handoff.runStartedAt";
+const STORAGE_RELOADED_FOR_TOKEN = "handoff.reloadedForToken";
 const KEY_PATTERN = /(?<![/\w-])\b[A-Z][A-Z0-9]*-\d+\b(?![/\w-])/g;
 const VIEWS = ["landing", "control", "insights"];
 
@@ -104,6 +105,13 @@ async function api(path, body) {
             body: JSON.stringify(body),
         };
     const response = await fetch(path, options);
+    if (response.status === 403 && !sessionStorage.getItem(STORAGE_RELOADED_FOR_TOKEN)) {
+        // The app restarted and handed out a new token: load the page again, once, to get it.
+        sessionStorage.setItem(STORAGE_RELOADED_FOR_TOKEN, "1");
+        location.reload();
+        return new Promise(() => {});
+    }
+    if (response.ok) sessionStorage.removeItem(STORAGE_RELOADED_FOR_TOKEN);
     const data = await response.json();
     if (data.error) throw new Error(data.error);
     return data.result !== undefined ? data.result : data;
@@ -919,8 +927,8 @@ async function refresh() {
     renderLog(data.log);
     renderLanding(data);
     fillSelect($("#nt-template"), data.templates);
-    fillSelect($("#nt-lane"), data.lanes.filter(lane => lane.is_enabled).map(lane => lane.name)
-        .concat(data.lanes.filter(lane => !lane.is_enabled).map(lane => lane.name)));
+    // Only AIs that are on can draft: one that is off is usually not set up on this machine.
+    fillSelect($("#nt-lane"), data.lanes.filter(lane => lane.is_enabled).map(lane => lane.name));
     if (app.view !== "control") refreshHistory();
 }
 
