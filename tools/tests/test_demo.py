@@ -22,8 +22,10 @@ class Demo(unittest.TestCase):
     def setUpClass(cls):
         cls.parent = Path(tempfile.mkdtemp())
         cls.root_before = cls.root_state()
-        with contextlib.redirect_stdout(io.StringIO()):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
             cls.project = run_demo(cls.parent / "demo")
+        cls.output = output.getvalue()
         lines = (cls.project / ".factory" / "runs.jsonl").read_text().splitlines()
         cls.runs = {row["ticket"]: row for row in map(json.loads, lines)}
 
@@ -39,7 +41,8 @@ class Demo(unittest.TestCase):
 
     def test_every_ticket_reaches_review(self):
         statuses = {t.key: t.status for t in YamlQueue(self.project / "tickets.yaml").tickets()}
-        self.assertEqual(statuses, dict.fromkeys(["DEMO-1", "DEMO-2", "DEMO-3", "DEMO-4"], "review"))
+        keys = ["DEMO-1", "DEMO-2", "DEMO-3", "DEMO-4", "DEMO-5", "DEMO-6"]
+        self.assertEqual(statuses, dict.fromkeys(keys, "review"))
 
     def test_gate_catches_the_buggy_first_try_and_the_retry_passes(self):
         row = self.runs["DEMO-3"]
@@ -48,10 +51,16 @@ class Demo(unittest.TestCase):
     def test_tests_are_written_by_the_other_lane(self):
         self.assertNotEqual(self.runs["DEMO-1"]["lane"], self.runs["DEMO-2"]["lane"])
         self.assertNotEqual(self.runs["DEMO-3"]["lane"], self.runs["DEMO-4"]["lane"])
+        self.assertNotEqual(self.runs["DEMO-5"]["lane"], self.runs["DEMO-6"]["lane"])
+
+    def test_learned_routing_gives_the_unassigned_ticket_to_the_cheaper_lane(self):
+        # part 1 logged sim-codex as cheaper per finished impl ticket (simulated prices)
+        self.assertEqual(self.runs["DEMO-5"]["lane"], "sim-codex")
+        self.assertIn("routed DEMO-5", self.output)
 
     def test_usage_is_parsed_from_both_output_formats(self):
-        self.assertEqual(self.runs["DEMO-1"]["cost_source"], "reported")  # claude-style output
-        self.assertIsNone(self.runs["DEMO-3"]["cost_usd"])                # codex-style: no cost
+        self.assertEqual(self.runs["DEMO-1"]["cost_source"], "reported")   # claude-style output
+        self.assertEqual(self.runs["DEMO-3"]["cost_source"], "estimated")  # codex-style: from prices
         self.assertTrue(all(row["output_tokens"] > 0 for row in self.runs.values()))
 
     def test_this_repository_is_left_untouched(self):

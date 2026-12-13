@@ -61,6 +61,13 @@ class YamlQueue:
         with self._locked():
             return [Ticket.from_dict(t) for t in self._read().get("tickets", [])]
 
+    def add(self, raw_tickets: list[dict[str, Any]]) -> None:
+        """Appends tickets (as written in tickets.yaml) to the end of the queue."""
+        with self._locked():
+            data = self._read()
+            data.setdefault("tickets", []).extend(raw_tickets)
+            self._write(data)
+
     def _modify(self, key: str, changes: dict[str, Any], require_status: str | None = None) -> bool:
         with self._locked():
             data = self._read()

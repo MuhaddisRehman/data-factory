@@ -17,8 +17,11 @@ checks are plain programs, so they cost **no AI tokens**. If a check fails, only
 back to the agent for one retry. A ticket that passes becomes a branch ready for review.
 
 Every run is logged as data: lane, ticket, attempts, gate failures, tokens by kind (fresh input,
-cache reads, cache writes, output) and cost. `data-factory stats` shows which subscription earns
-its keep.
+cache reads, cache writes, output) and cost. **The factory learns from that log**: when several
+lanes could take a ticket, it gives it to the one that has finished that kind of ticket most
+cheaply so far (see [Learned routing](#learned-routing)). When a lane hits its plan's usage limit,
+the ticket goes back in the queue and the other lanes keep working. The more you use it, the better
+it routes.
 
 ```
 tickets.yaml ──> lanes (your claude, your codex, ...) ──> one git worktree per ticket
@@ -52,15 +55,17 @@ uv run data-factory demo
 ```
 
 The demo copies the project to a temporary folder and runs the **real** factory there with two
-**simulated** lanes, `sim-claude` and `sim-codex`. They build a small CSV profiler from four
-tickets. You will see:
+**simulated** lanes, `sim-claude` and `sim-codex`. They build a small CSV profiler from six
+tickets, in two parts. You will see:
 
 - both lanes claim tickets at the same time;
 - the lint gate catch a bug (an undefined name) in `sim-codex`'s first attempt, and the retry fix it;
 - each tests ticket written by the *other* lane than the code it tests;
+- in part 2, a new ticket with no lane **routed** by what part 1's runs cost, with the reason logged;
 - a board and a per-lane table with runs, pass rate, gate failures, tokens and cost.
 
-The simulated lanes do no AI work and their token counts are made up; everything else is real.
+The simulated lanes do no AI work and their token counts and costs are made up (sim-codex's cost
+comes from simulated prices, like a real Codex lane's); everything else is real.
 The demo never changes your clone. It prints the folder it built, so you can look around:
 `git -C <folder> log --all --oneline --graph` shows one branch per ticket.
 
@@ -139,6 +144,32 @@ Run each command as `uv run data-factory ...`, or activate `.venv` first.
 - Lane keys: `usage_format` (`claude-json` or `codex-jsonl`) makes runs log tokens and cost.
   `prices` (USD per million tokens) estimates the cost when a CLI reports none, as Codex does;
   those rows are marked `cost_source: estimated`.
+
+## Learned routing
+
+With `routing: learned` (the default in `factory.yaml`), a ticket that several free lanes could
+take goes to the lane with the lowest **expected cost per finished ticket** of the same kind
+(`impl` or `tests`) and difficulty, from `.factory/runs.jsonl`:
+
+1. Each lane's pass rate is uncertain, so it is a **Beta(1 + passes, 1 + failures)** distribution.
+   A lane with no runs yet is Beta(1, 1): any rate is equally likely. Usage-limit stops do not
+   count as failures.
+2. **Thompson sampling**: draw one pass rate per lane, score each lane by mean cost / drawn rate,
+   and pick the lowest. A lane with many good, cheap runs wins most tickets; a lane with few runs
+   draws widely, so it still gets tried now and then and its estimate improves.
+3. A lane without a known cost is scored at the typical cost of the others, so it is judged on
+   its pass rate alone.
+
+Rules always win over routing: `takes`, a ticket's own `lane:`, and "tests by a different lane".
+Busy lanes and lanes resting after a usage limit are left out, so a ticket never waits for a lane
+that is not free. `data-factory plan` shows the numbers behind each choice, and the run log shows
+each decision, for example:
+
+```
+[sim-codex] routed DEMO-5 (impl, medium) here: sim-codex $0.004/success (1 run), sim-claude $0.009/success (1 run)
+```
+
+Set `routing: first-free` to let whichever lane asks first take the ticket.
 
 ## Safety
 

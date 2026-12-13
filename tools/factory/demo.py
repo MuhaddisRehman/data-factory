@@ -5,16 +5,22 @@ runs the real gates (ruff, pytest, smoke, protect), sends a failure back for a r
 every run to .factory/runs.jsonl. The two lanes run demo/sim_agent.py instead of Claude or Codex,
 so the demo needs no subscription and spends no tokens. It never touches this repository: it
 works on a copy in a new folder and prints where that folder is.
+
+It runs in two parts. Part 1: four tickets, each pinned to a lane. Part 2: two new tickets with no
+lane, which learned routing hands out using the runs part 1 just logged (tools/factory/routing.py).
 """
 
 from __future__ import annotations
 
+import random
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from .config import ROOT, load_config
 from .engine import Dispatcher
@@ -24,6 +30,11 @@ COPY_IGNORE = shutil.ignore_patterns(
     ".git", ".factory", "__pycache__", ".venv", "*_cache", "lanes.local.yaml", "tickets.yaml*"
 )
 MAX_ROUNDS = 6  # each round runs every lane until it is idle; covering tests tickets need a 2nd
+ROUTING_SEED = 591  # fixed, so the demo routes the same way every time it is shown
+# Simulated per-million-token prices for sim-codex, which (like the real Codex CLI) prints no cost:
+# the factory estimates its cost from these, so both lanes have a cost to route by.
+SIMULATED_CODEX_PRICES = {"input": 0.10, "cached_input": 0.01, "cache_write": 0.0, "output": 0.50}
+LEARNED_TICKETS = "tickets-learned.yaml"
 
 
 def _git(args: list[str], cwd: Path) -> None:
@@ -55,11 +66,12 @@ def demo_config(project: Path) -> dict[str, Any]:
     config.update({
         "worker": "demo", "queue": "yaml", "yaml_queue_path": "tickets.yaml",
         "worktrees_dir": "../worktrees", "max_open_agent_prs": 0, "poll_seconds": 1,
+        "routing": "learned",
         "lanes": {
             "sim-claude": {**sim_lane, "command": [sys.executable, agent, "claude"],
                            "usage_format": "claude-json"},
             "sim-codex": {**sim_lane, "command": [sys.executable, agent, "codex"],
-                          "usage_format": "codex-jsonl"},
+                          "usage_format": "codex-jsonl", "prices": SIMULATED_CODEX_PRICES},
         },
     })
     return config
@@ -75,9 +87,18 @@ def run_demo(target: Path | None = None) -> Path:
     project = make_workspace(parent)
     config = demo_config(project)
     queue = YamlQueue(project / "tickets.yaml")
-    dispatcher = Dispatcher(config, queue, claim_jitter=0)
+    dispatcher = Dispatcher(config, queue, claim_jitter=0, rng=random.Random(ROUTING_SEED))
+    print("Part 1: four tickets, each assigned to a lane\n")
+    _run_until_done(dispatcher, queue)
+    learned = yaml.safe_load((project / "demo" / LEARNED_TICKETS).read_text(encoding="utf-8"))
+    queue.add(learned["tickets"])
+    print("\nPart 2: two new tickets with no lane. Learned routing picks one from the runs above\n")
+    _run_until_done(dispatcher, queue)
+    return project
+
+
+def _run_until_done(dispatcher: Dispatcher, queue: YamlQueue) -> None:
     for _ in range(MAX_ROUNDS):
         if not any(ticket.status == "todo" for ticket in queue.tickets()):
             break
         dispatcher.run(once=True)
-    return project

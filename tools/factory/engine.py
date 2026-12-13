@@ -20,13 +20,17 @@ from .model import (
     build_prompt,
     covering_ticket,
     gate_failure_summary,
+    blockers,
+    lane_may_take,
     lost_claim_race,
     matches_limit,
-    pick_ticket,
+    ready_tickets,
 )
 from .queues import now_iso
+from .routing import choose_lane, describe, lane_records
 from .usage import Usage, lane_usage, limit_text
 
+LEARNED_ROUTING = "learned"  # `routing:` in factory.yaml; anything else = first free lane takes it
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
@@ -65,7 +69,8 @@ def docker_command(cmd: list[str], workdir: Path, lane: dict[str, Any], containe
 
 class Dispatcher:
     def __init__(self, config: dict[str, Any], queue: Any, log: Callable[[str], None] = print,
-                 runner: Callable[..., tuple[int, str]] = run_cmd, claim_jitter: float | None = None) -> None:
+                 runner: Callable[..., tuple[int, str]] = run_cmd, claim_jitter: float | None = None,
+                 rng: random.Random | None = None) -> None:
         self.config = config
         self.queue = queue
         self.root = Path(config["root"])
@@ -76,6 +81,13 @@ class Dispatcher:
         self._log = log
         self._log_lock = threading.Lock()
         self.cooldown_until: dict[str, float] = {}
+        self.is_learned_routing = config.get("routing") == LEARNED_ROUTING
+        self.rng = rng or random.Random()
+        self.running_lanes = set(self.lanes)  # narrowed by run(only=...)
+        self.busy_lanes: set[str] = set()
+        self.routes: dict[str, str] = {}  # ticket key -> lane it was routed to
+        self._routing_lock = threading.Lock()
+        self.wake = {name: threading.Event() for name in self.lanes}  # set when a ticket is routed to a lane
         self.stop = threading.Event()
         default_jitter = 2.0 if config.get("queue") == "jira" else 0.0
         self.claim_jitter = default_jitter if claim_jitter is None else claim_jitter
@@ -121,9 +133,10 @@ class Dispatcher:
         if cap and open_prs is not None and open_prs >= cap:
             return "pr-cap"
         tickets = self.queue.tickets()
-        ticket = pick_ticket(tickets, lane_name, lane)
+        ready = ready_tickets(tickets, lane_name, lane)
+        ticket = next((t for t in ready if self._is_routed_here(t, lane_name, tickets)), None)
         if ticket is None:
-            return "idle"
+            return "routed-away" if ready else "idle"
         claimed = self.queue.claim(ticket, self.worker, lane_name)
         if claimed is None:
             return "claim-lost"
@@ -140,7 +153,55 @@ class Dispatcher:
             self.log(lane_name, f"{ticket.key} overlaps {winner.key} (claimed first); released")
             return "claim-lost"
         self.log(lane_name, f"claimed {ticket.key}: {ticket.summary}")
-        return self.process(mine, lane_name, lane, list(fresh.values()))
+        with self._routing_lock:
+            self.busy_lanes.add(lane_name)
+            self.routes.pop(ticket.key, None)
+        self._wake_all()  # tickets routed here earlier must be routed again among the free lanes
+        try:
+            return self.process(mine, lane_name, lane, list(fresh.values()))
+        finally:
+            with self._routing_lock:
+                self.busy_lanes.discard(lane_name)
+            self._wake_all()  # a free lane, and maybe newly ready tickets (a built impl unblocks its tests)
+
+    def _wake_all(self) -> None:
+        for event in self.wake.values():
+            event.set()
+
+    # ------------------------------------------------------------------ learned routing
+    def _run_history(self) -> list[dict[str, Any]]:
+        path = self.root / ".factory" / "runs.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def _is_routed_here(self, ticket: Ticket, lane_name: str, tickets: list[Ticket]) -> bool:
+        """With learned routing, a ticket several free lanes could take goes to the one with the lowest
+        sampled cost per success (tools/factory/routing.py). Busy and resting lanes are left out, so a
+        ticket never waits for a lane that is not free. The choice is kept until the ticket is claimed
+        or the chosen lane stops being free."""
+        if not self.is_learned_routing or ticket.lane:
+            return True
+        by_key = {t.key: t for t in tickets}
+        with self._routing_lock:
+            candidates = sorted(
+                name for name, lane in self.lanes.items()
+                if name in self.running_lanes
+                and (name == lane_name or name not in self.busy_lanes)
+                and time.monotonic() >= self.cooldown_until.get(name, 0)
+                and lane_may_take(ticket, name, lane)
+                and not blockers(ticket, by_key, name))
+            if len(candidates) <= 1:
+                return True
+            chosen = self.routes.get(ticket.key)
+            if chosen not in candidates:
+                records = lane_records(self._run_history(), ticket.kind, ticket.difficulty)
+                chosen = choose_lane(candidates, records, self.rng).lane
+                self.routes[ticket.key] = chosen
+                self.wake[chosen].set()
+                self.log(chosen, f"routed {ticket.key} ({ticket.kind}, {ticket.difficulty}) here: "
+                                 f"{describe(candidates, records)}")
+            return chosen == lane_name
 
     # ------------------------------------------------------------------ the work
     def process(self, ticket: Ticket, lane_name: str, lane: dict[str, Any], tickets: list[Ticket]) -> str:
@@ -259,19 +320,27 @@ class Dispatcher:
     # ------------------------------------------------------------------ loops
     def lane_loop(self, lane_name: str, once: bool) -> None:
         poll = int(self.config.get("poll_seconds", 60))
+        wake = self.wake[lane_name]
         while not self.stop.is_set():
+            wake.clear()
             try:
                 result = self.step(lane_name)
             except Exception as exc:  # one broken step must not kill the lane
                 self.log(lane_name, f"error: {exc}")
                 result = "error"
             if once and result in ("idle", "pr-cap", "cooling", "error"):
+                # leaving: tickets routed to this lane must be routed again among the lanes still running
+                with self._routing_lock:
+                    self.running_lanes.discard(lane_name)
+                self._wake_all()
                 return
-            if result in ("idle", "pr-cap", "cooling", "error"):
-                self.stop.wait(poll)
+            if result in ("idle", "pr-cap", "cooling", "error", "routed-away"):
+                # a ticket routed here, or a lane leaving, ends the wait early
+                wake.wait(poll)
 
     def run(self, once: bool = False, only: list[str] | None = None) -> None:
         names = [n for n in self.lanes if not only or n in only]
+        self.running_lanes = set(names)
         if not names:
             raise SystemExit("No lanes enabled. Enable lanes in lanes.local.yaml (python tools/doctor.py).")
         threads = [threading.Thread(target=self.lane_loop, args=(n, once), name=n, daemon=True) for n in names]
@@ -282,6 +351,7 @@ class Dispatcher:
                 time.sleep(0.5)
         except KeyboardInterrupt:
             self.stop.set()
+            self._wake_all()
             self._log("Stopping after current work finishes (Ctrl+C again to force).")
             for t in threads:
                 t.join()

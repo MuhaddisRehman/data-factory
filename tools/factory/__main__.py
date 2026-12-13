@@ -23,8 +23,16 @@ from pathlib import Path
 
 from .config import enabled_lanes, load_config
 from .engine import Dispatcher
-from .model import blockers, pick_ticket
+from .model import blockers, lane_may_take, pick_ticket
 from .queues import make_queue
+from .routing import describe, lane_records
+
+
+def _run_history(config: dict) -> list[dict]:
+    path = Path(config["root"]) / ".factory" / "runs.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def cmd_plan(config: dict) -> None:
@@ -42,6 +50,11 @@ def cmd_plan(config: dict) -> None:
             continue
         reasons = sorted({r for name in (list(lanes) or [""]) for r in blockers(t, by_key, name)})
         print(f"  {t.key:10} {'ready' if not reasons else 'blocked: ' + '; '.join(reasons)}")
+        candidates = [name for name, lane in lanes.items()
+                      if lane_may_take(t, name, lane) and not blockers(t, by_key, name)]
+        if config.get("routing") == "learned" and not t.lane and len(candidates) > 1:
+            records = lane_records(_run_history(config), t.kind, t.difficulty)
+            print(f"  {'':10} routing ({t.kind}, {t.difficulty}): {describe(candidates, records)}")
 
 
 def cmd_status(config: dict) -> None:
@@ -64,11 +77,10 @@ def _cost(rows: list[dict]) -> str:
 
 
 def cmd_stats(config: dict) -> None:
-    path = Path(config["root"]) / ".factory" / "runs.jsonl"
-    if not path.exists():
+    rows = _run_history(config)
+    if not rows:
         print("No runs recorded yet.")
         return
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     by_lane: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         by_lane[row["lane"]].append(row)

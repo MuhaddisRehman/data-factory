@@ -1,0 +1,18 @@
+# Demo, second part: two new tickets with no `lane:`. The factory routes the impl ticket by what the
+# first part's runs cost (learned routing); its tests ticket must then go to the other lane.
+tickets:
+  - key: DEMO-5
+    summary: Count distinct values per column
+    difficulty: medium
+    kind: impl
+    files: [app/uniques.py]
+    acceptance: ["count_unique(frame) in app/uniques.py returns {column name: number of distinct non-missing values}", "an empty frame gives {}"]
+    status: todo
+  - key: DEMO-6
+    summary: Tests for distinct-value counts
+    difficulty: easy
+    kind: tests
+    covers: DEMO-5
+    files: [tests/test_uniques.py]
+    acceptance: ["missing values are not counted", "an empty frame gives {}"]
+    status: todo

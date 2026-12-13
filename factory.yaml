@@ -49,6 +49,12 @@ max_attempts: 2
 # Seconds between queue checks when lanes are idle.
 poll_seconds: 60
 
+# Who gets a ticket that several free lanes could take. "learned": the lane with the lowest
+# expected cost per finished ticket of that kind and difficulty, from .factory/runs.jsonl, chosen
+# by Thompson sampling so lanes with few runs still get tried (tools/factory/routing.py).
+# "first-free": whichever lane asks first. `takes` and a ticket's own `lane:` always win.
+routing: learned
+
 # {base} = the branch the ticket started from (main, or the impl branch for a tests ticket).
 gate_command: ["{python}", "tools/gate.py", "all", "--base", "{base}"]
 

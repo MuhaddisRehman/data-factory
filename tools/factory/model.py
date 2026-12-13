@@ -75,14 +75,18 @@ def blockers(ticket: Ticket, by_key: dict[str, Ticket], lane_name: str) -> list[
     return reasons
 
 
+def ready_tickets(tickets: list[Ticket], lane_name: str, lane: dict[str, Any]) -> list[Ticket]:
+    """Every ticket this lane could start now, in queue order (queue order = priority)."""
+    by_key = {t.key: t for t in tickets}
+    return [ticket for ticket in tickets
+            if ticket.status == "todo" and lane_may_take(ticket, lane_name, lane)
+            and not blockers(ticket, by_key, lane_name)]
+
+
 def pick_ticket(tickets: list[Ticket], lane_name: str, lane: dict[str, Any]) -> Ticket | None:
     """First ready ticket in queue order (queue order = priority)."""
-    by_key = {t.key: t for t in tickets}
-    for ticket in tickets:
-        if ticket.status == "todo" and lane_may_take(ticket, lane_name, lane):
-            if not blockers(ticket, by_key, lane_name):
-                return ticket
-    return None
+    ready = ready_tickets(tickets, lane_name, lane)
+    return ready[0] if ready else None
 
 
 def lost_claim_race(mine: Ticket, tickets: list[Ticket]) -> Ticket | None:
