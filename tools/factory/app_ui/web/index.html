@@ -3,98 +3,323 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Handoff</title>
 <link rel="stylesheet" href="style.css">
 <meta name="df-token" content="{{TOKEN}}">
 </head>
-<body>
-<header class="top">
-  <div class="brand">
-    <span class="logo" aria-hidden="true">◆</span>
-    <div>
-      <div class="title">Handoff</div>
-      <div class="subtitle" id="project-name"></div>
-    </div>
-  </div>
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="live" role="tab">Live</button>
-    <button class="tab" data-tab="tickets" role="tab">Tickets</button>
-    <button class="tab" data-tab="history" role="tab">History</button>
+<body data-view="landing">
+
+<!-- ================================================================ top bar -->
+<header class="topbar">
+  <button type="button" class="brand" id="logo" title="About Handoff">
+    <span class="logo-mark" aria-hidden="true">
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 7h10l-3-3"/><path d="M16.5 13h-10l3 3"/>
+      </svg>
+    </span>
+    <span class="brand-name">Handoff</span>
+  </button>
+  <span class="crumb app-only" aria-hidden="true">/</span>
+  <span class="project-name app-only" id="project-name">…</span>
+
+  <nav class="view-switch app-only" role="tablist" aria-label="Views">
+    <button type="button" role="tab" class="view-tab" data-view="control" aria-selected="true" aria-controls="view-control">Control room</button>
+    <button type="button" role="tab" class="view-tab" data-view="insights" aria-selected="false" aria-controls="view-insights">Insights</button>
   </nav>
-  <div class="run">
-    <span class="dot" id="run-dot"></span><span id="run-label">Stopped</span>
-    <button class="primary" id="start">Start</button>
-    <button id="stop" hidden>Stop</button>
+
+  <div class="topbar-right">
+    <span class="run-pill app-only" id="run-pill" data-status="stopped">
+      <span class="run-dot" aria-hidden="true"></span><span id="run-label">Stopped</span>
+    </span>
+    <button type="button" class="button primary app-only" id="start">
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
+      Start
+    </button>
+    <button type="button" class="button app-only" id="stop" hidden>
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>
+      Stop
+    </button>
+    <button type="button" class="button app-only" id="new-ticket-button">
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      New ticket <kbd>N</kbd>
+    </button>
+    <button type="button" class="button primary landing-only" id="landing-open-top">Open control room</button>
   </div>
 </header>
 
-<div class="toast" id="toast" role="status" hidden></div>
+<!-- ================================================================ handoff banner -->
+<div class="banner" id="banner" role="status" aria-live="polite" hidden>
+  <span class="banner-icon" id="banner-icon" aria-hidden="true">⏸</span>
+  <span class="banner-text" id="banner-text"></span>
+  <button type="button" class="banner-close" id="banner-close" aria-label="Dismiss">
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </button>
+</div>
 
-<main>
-  <!-- LIVE -->
-  <section class="panel active" id="tab-live">
-    <div class="lanes" id="lanes"></div>
-    <div class="split">
-      <div class="card">
-        <div class="card-head"><h2>What the factory is doing</h2><span class="muted small">every line the dispatcher logs</span></div>
-        <pre class="console" id="console"></pre>
+<main class="main">
+
+  <!-- ============================================================== landing -->
+  <section class="view landing" id="view-landing" aria-label="About Handoff">
+    <div class="landing-inner">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Multi-agent coding factory</p>
+          <h1 class="hero-title">Handoff</h1>
+          <p class="hero-line">Several AI coding assistants, one team: when one runs out, the next one carries on.</p>
+          <p class="hero-sub">Write a ticket. The dispatcher routes it to the AI most likely to finish it cheaply, gates check
+            the work, and if that AI hits its usage limit mid-ticket, its unfinished branch is handed to the next free one.</p>
+          <div class="hero-actions">
+            <button type="button" class="button primary large" id="landing-open">
+              Open control room
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="button large" id="landing-write">Write the first ticket</button>
+          </div>
+        </div>
+
+        <!-- Animated handoff illustration: pure CSS on plain elements -->
+        <figure class="illustration" aria-label="A ticket moves along the first AI's lane, the AI hits its usage limit, and the second AI picks the ticket up and finishes it.">
+          <div class="demo-stage" aria-hidden="true">
+            <div class="demo-lane demo-lane-a">
+              <div class="demo-lane-head">
+                <span class="avatar" style="--lane: var(--series-1)">C</span>
+                <span class="demo-lane-name" id="demo-name-a">claude</span>
+                <span class="demo-status demo-status-a">
+                  <span class="demo-status-on">working</span><span class="demo-status-off">usage limit</span>
+                </span>
+                <span class="demo-meter"><span class="demo-meter-fill"></span></span>
+                <span class="demo-limit">limit</span>
+              </div>
+              <div class="demo-track"></div>
+            </div>
+            <div class="demo-baton">
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                <path class="demo-baton-path" d="M10 4 C 10 50, 90 50, 90 96" fill="none" pathLength="100" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="demo-baton-label">⇄ handoff</span>
+            </div>
+            <div class="demo-lane demo-lane-b">
+              <div class="demo-lane-head">
+                <span class="avatar" style="--lane: var(--series-2)">X</span>
+                <span class="demo-lane-name" id="demo-name-b">codex</span>
+                <span class="demo-status demo-status-b">
+                  <span class="demo-status-on">waiting</span><span class="demo-status-off">continuing</span>
+                </span>
+              </div>
+              <div class="demo-track"></div>
+              <span class="demo-check">
+                <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </div>
+            <div class="demo-card">
+              <span class="demo-card-strip" id="demo-strip">⇄ continues claude's work</span>
+              <span class="demo-card-key">DEMO-5</span>
+              <span class="demo-card-text">Count distinct values</span>
+              <span class="demo-card-bar"></span>
+            </div>
+          </div>
+        </figure>
       </div>
-      <div class="card">
-        <div class="card-head"><h2>Moments</h2></div>
-        <ol class="feed" id="feed"></ol>
+
+      <div class="live-strip" id="live-strip" aria-label="This project right now">
+        <div class="live-cell live-project">
+          <span class="live-label">Project</span>
+          <span class="live-value mono" id="live-project">…</span>
+        </div>
+        <div class="live-cell live-lanes">
+          <span class="live-label">AIs connected</span>
+          <span class="live-value" id="live-lanes">…</span>
+        </div>
+        <div class="live-cell">
+          <span class="live-label">In the queue</span>
+          <span class="live-value" id="live-queue">–</span>
+        </div>
+        <div class="live-cell">
+          <span class="live-label">Runs so far</span>
+          <span class="live-value" id="live-runs">–</span>
+        </div>
+        <div class="live-cell">
+          <span class="live-label">Pass rate</span>
+          <span class="live-value" id="live-pass">–</span>
+        </div>
+      </div>
+
+      <div class="how">
+        <h2 class="how-title">How it works</h2>
+        <ol class="how-steps">
+          <li class="how-step">
+            <span class="how-num">1</span>
+            <h3>Describe the change</h3>
+            <p>A sentence is enough. An AI reads the project and drafts the ticket: files, and what “done” means.</p>
+          </li>
+          <li class="how-step">
+            <span class="how-num">2</span>
+            <h3>Routed to the cheapest likely AI</h3>
+            <p>Thompson sampling on each AI’s pass rate and cost picks who takes it. Each works on its own branch.</p>
+          </li>
+          <li class="how-step how-step-handoff">
+            <span class="how-num">3</span>
+            <h3>Gates check it, the team carries on</h3>
+            <p>Tests, lint and types decide. If an AI hits its limit, its unfinished work goes to the next free AI.</p>
+          </li>
+        </ol>
       </div>
     </div>
   </section>
 
-  <!-- TICKETS -->
-  <section class="panel" id="tab-tickets">
-    <div class="card-head"><h2>Tickets</h2><button class="primary" type="button" id="new-ticket-button">New ticket</button></div>
-    <div class="board" id="board"></div>
-    <details class="card" id="new-ticket">
-      <summary>New ticket <span class="muted small">write it yourself, or describe it and let an AI draft it</span></summary>
-      <div class="draft-box">
-        <label>Describe it in your own words
-          <textarea id="nt-idea" rows="2" placeholder="count the distinct values in each column"></textarea></label>
-        <div class="row actions">
-          <label class="inline">Template <select id="nt-template"></select></label>
-          <label class="inline">Draft with <select id="nt-lane" aria-label="AI that drafts the ticket"></select></label>
-          <button type="button" class="primary" id="nt-draft">Draft it</button>
-          <span class="muted small" id="nt-draft-state" role="status"></span>
-        </div>
-        <small>The AI reads the project in a throwaway copy and fills in the form below. Nothing is created until you click Create.</small>
+  <!-- ============================================================== control room -->
+  <section class="view control" id="view-control" role="tabpanel" aria-label="Control room">
+
+    <aside class="column-panel lanes-panel" aria-label="AIs">
+      <header class="panel-head">
+        <h2>AIs</h2>
+        <span class="panel-meta" id="lanes-meta"></span>
+      </header>
+      <div class="panel-scroll">
+        <div class="lanes" id="lanes"></div>
       </div>
-      <form id="ticket-form" class="form">
-        <label>Summary <input name="summary" required placeholder="Count distinct values per column"></label>
-        <div class="row">
-          <label>Kind <select name="kind"><option value="impl">Change the code</option><option value="tests">Write tests</option></select></label>
-          <label>Difficulty <select name="difficulty"><option>easy</option><option selected>medium</option><option>hard</option></select></label>
+    </aside>
+
+    <section class="column-panel pipeline-panel" aria-label="Pipeline">
+      <header class="panel-head">
+        <h2>Pipeline</h2>
+        <span class="panel-meta pipeline-summary" id="pipeline-summary"></span>
+      </header>
+      <div class="board" id="board"></div>
+      <div class="onboarding" id="onboarding" hidden>
+        <div class="onboarding-card">
+          <h3>Give the team its first ticket</h3>
+          <ol class="onboarding-steps">
+            <li><span class="how-num">1</span><div><strong>Describe it</strong><span>One sentence; an AI drafts the rest.</span></div></li>
+            <li><span class="how-num">2</span><div><strong>Check and create</strong><span>Edit the files and “done when” list.</span></div></li>
+            <li><span class="how-num">3</span><div><strong>Press Start</strong><span>Watch it move across the board.</span></div></li>
+          </ol>
+          <button type="button" class="button primary large" id="onboarding-new">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            New ticket
+          </button>
         </div>
-        <label>Files it touches (comma separated) <input name="files" placeholder="app/uniques.py"></label>
-        <label>Done when (one per line) <textarea name="acceptance" rows="3" placeholder="an empty frame gives {}"></textarea></label>
-        <label class="check"><input type="checkbox" name="with_tests" checked> Also create a tests ticket for it <small>A different AI writes its tests once this is built.</small></label>
-        <label id="nt-test-files">Test files (comma separated) <input name="test_files" placeholder="tests/test_uniques.py"></label>
-        <div class="row actions"><button class="primary" type="submit" id="nt-submit">Create ticket</button></div>
-      </form>
-    </details>
+      </div>
+    </section>
+
+    <aside class="column-panel activity-panel" aria-label="Activity">
+      <header class="panel-head">
+        <h2>Activity</h2>
+        <div class="segmented" role="tablist" aria-label="Activity view">
+          <button type="button" role="tab" class="segment" data-activity="moments" aria-selected="true">Moments</button>
+          <button type="button" role="tab" class="segment" data-activity="raw" aria-selected="false">Raw log</button>
+        </div>
+      </header>
+      <div class="panel-scroll" id="moments-scroll">
+        <ol class="timeline" id="moments"></ol>
+      </div>
+      <pre class="console" id="console" hidden></pre>
+    </aside>
   </section>
 
-  <!-- HISTORY -->
-  <section class="panel" id="tab-history">
-    <div class="card">
-      <div class="card-head"><h2>Who gets the next ticket</h2>
-        <span class="muted small">expected cost per finished ticket = average cost ÷ pass rate (Beta prior, Thompson sampling)</span></div>
-      <div class="table-wrap"><table class="table" id="scorecard"></table></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>Each AI so far</h2></div>
-      <div class="table-wrap"><table class="table" id="lane-stats"></table></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>Every run</h2><span class="muted small">newest first, from .factory/runs.jsonl</span></div>
-      <div class="table-wrap"><table class="table" id="runs"></table></div>
+  <!-- ============================================================== insights -->
+  <section class="view insights" id="view-insights" role="tabpanel" aria-label="Insights">
+    <div class="insights-inner">
+      <div class="kpis" id="kpis"></div>
+
+      <section class="card">
+        <header class="card-head">
+          <h2>Who gets the next ticket</h2>
+          <p class="card-sub">Cost per finished ticket = average cost ÷ pass rate. The cheapest AI in each group is the likeliest pick.</p>
+        </header>
+        <div class="table-wrap"><table class="table" id="scorecard"></table></div>
+      </section>
+
+      <section class="card">
+        <header class="card-head">
+          <h2>Each AI so far</h2>
+          <p class="card-sub">Runs, passes, usage limits and spend per AI.</p>
+        </header>
+        <div class="lane-stats" id="lane-stats"></div>
+      </section>
+
+      <section class="card">
+        <header class="card-head">
+          <h2>Every run</h2>
+          <p class="card-sub">Newest first, from <code>.factory/runs.jsonl</code>.</p>
+        </header>
+        <div class="table-wrap runs-wrap"><table class="table" id="runs"></table></div>
+      </section>
     </div>
   </section>
 </main>
+
+<!-- ================================================================ composer drawer -->
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="composer" role="dialog" aria-modal="true" aria-labelledby="composer-title" aria-hidden="true">
+  <header class="drawer-head">
+    <div>
+      <h2 id="composer-title">New ticket</h2>
+      <p class="drawer-sub">Describe it and let an AI draft it, or write it yourself.</p>
+    </div>
+    <button type="button" class="icon-button" id="composer-close" aria-label="Close">
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+
+  <div class="drawer-body">
+    <section class="step" id="step-idea">
+      <h3 class="step-head"><span class="step-num">1</span>What should change?</h3>
+      <textarea id="nt-idea" rows="4" aria-label="Describe the change" placeholder="Count the distinct values in each column"></textarea>
+      <p class="field-hint bad" id="nt-idea-hint" hidden>Describe the change in a sentence first, or fill the ticket in yourself.</p>
+      <div class="field-row">
+        <label class="field">Template <select id="nt-template"></select></label>
+        <label class="field">Drafted by <select id="nt-lane"></select></label>
+      </div>
+      <div class="step-actions">
+        <button type="button" class="button primary" id="nt-draft">
+          <span class="spinner" aria-hidden="true"></span>
+          Draft with AI <kbd class="kbd-on-primary" id="nt-draft-kbd">Ctrl ↵</kbd>
+        </button>
+        <button type="button" class="button ghost" id="nt-myself">Fill it in myself</button>
+      </div>
+      <p class="draft-state" id="nt-draft-state" role="status"></p>
+      <p class="field-hint">The AI reads the project in a throwaway copy. Nothing is created until you press Create ticket.</p>
+    </section>
+
+    <form class="step" id="ticket-form" hidden novalidate>
+      <h3 class="step-head"><span class="step-num">2</span>Check the ticket</h3>
+      <label class="field">Summary <input name="summary" required autocomplete="off" placeholder="Count distinct values per column"></label>
+      <div class="field-row">
+        <label class="field">Kind
+          <select name="kind"><option value="impl">Change the code</option><option value="tests">Write tests</option></select>
+        </label>
+        <label class="field">Difficulty
+          <select name="difficulty"><option>easy</option><option selected>medium</option><option>hard</option></select>
+        </label>
+      </div>
+      <label class="field">Files <span class="field-note">comma separated</span>
+        <input name="files" required autocomplete="off" placeholder="app/uniques.py"></label>
+      <label class="field">Done when <span class="field-note">one per line</span>
+        <textarea name="acceptance" rows="4" placeholder="an empty frame gives {}"></textarea></label>
+      <label class="check" id="nt-with-tests-row">
+        <input type="checkbox" name="with_tests" checked>
+        <span><strong>Also create a tests ticket</strong><small>A different AI writes its tests once this is built.</small></span>
+      </label>
+      <label class="field" id="nt-test-files">Test files <span class="field-note">comma separated</span>
+        <input name="test_files" autocomplete="off" placeholder="tests/test_uniques.py"></label>
+    </form>
+  </div>
+
+  <footer class="drawer-foot">
+    <label class="check compact" id="nt-autostart-row">
+      <input type="checkbox" id="nt-autostart" checked>
+      <span>Start the factory after creating</span>
+    </label>
+    <div class="drawer-foot-actions">
+      <button type="button" class="button ghost" id="composer-cancel">Cancel</button>
+      <button type="submit" class="button primary" form="ticket-form" id="nt-submit" disabled>Create ticket</button>
+    </div>
+  </footer>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>
