@@ -8,7 +8,8 @@ It reads the ticket from .factory/task.md and copies the prepared files from dem
 If demo/solutions/<KEY>.first-try/ exists, the first attempt uses that (buggy) version instead, so
 the demo shows a gate catching a bug and the retry fixing it. If demo/solutions/<KEY>.cut-off/
 exists, the first lane to take the ticket writes those half-done files and then stops with a usage-limit
-message, so the demo shows another lane continuing the unfinished work. It then prints token usage in the
+message, so the demo shows another lane continuing the unfinished work. Asked to draft a ticket
+(the app's "Draft it"), it writes the prepared demo/drafts/ticket.json instead. It then prints token usage in the
 same format as the real CLI it imitates. The numbers are made up and the output says so.
 """
 
@@ -22,6 +23,9 @@ import time
 from pathlib import Path
 
 SOLUTIONS_DIR = Path(__file__).resolve().parent / "solutions"
+DRAFT_SOURCE = Path(__file__).resolve().parent / "drafts" / "ticket.json"
+DRAFT_TARGET = Path(".factory/ticket.json")
+DRAFT_MARKER = "# Write a"  # first line of the app's draft prompt (tools/factory/app_ui/drafting.py)
 TASK_FILE = Path(".factory/task.md")
 TICKET_KEY = re.compile(r"^# Ticket (\S+):", re.MULTILINE)
 RETRY_MARKER = "Your previous attempt failed"
@@ -67,6 +71,11 @@ def usage_report(vendor: str, task_text: str, written: list[str]) -> str:
 def main() -> int:
     vendor = sys.argv[1] if len(sys.argv) > 1 else "claude"
     task_text = TASK_FILE.read_text(encoding="utf-8")
+    if task_text.startswith(DRAFT_MARKER):
+        time.sleep(THINKING_SECONDS)
+        shutil.copyfile(DRAFT_SOURCE, DRAFT_TARGET)
+        print(usage_report(vendor, task_text, [str(DRAFT_TARGET)]))
+        return 0
     match = TICKET_KEY.search(task_text)
     if match is None:
         print("[simulated] no ticket found in .factory/task.md", file=sys.stderr)

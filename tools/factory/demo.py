@@ -81,8 +81,9 @@ def demo_config(project: Path) -> dict[str, Any]:
     return config
 
 
-def run_demo(target: Path | None = None) -> Path:
-    """Runs the demo and returns the project folder it built."""
+def run_demo(target: Path | None = None, should_run_part_two: bool = True) -> Path:
+    """Runs the demo and returns the project folder it built. Without part two, the app takes over
+    from there (`data-factory demo --app`): you draft DEMO-5 yourself and press Start."""
     parent = Path(tempfile.mkdtemp(prefix="data-factory-demo-")) if target is None else target
     parent.mkdir(parents=True, exist_ok=True)
     if (parent / "project").exists():
@@ -94,6 +95,8 @@ def run_demo(target: Path | None = None) -> Path:
     dispatcher = Dispatcher(config, queue, claim_jitter=0, rng=random.Random(ROUTING_SEED))
     print("Part 1: four tickets, each assigned to a lane\n")
     _run_until_done(dispatcher, queue)
+    if not should_run_part_two:
+        return project
     learned = yaml.safe_load((project / "demo" / LEARNED_TICKETS).read_text(encoding="utf-8"))
     queue.add(learned["tickets"])
     print("\nPart 2: two new tickets with no lane. Learned routing picks a lane from the runs above;"

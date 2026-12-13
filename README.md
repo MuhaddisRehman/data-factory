@@ -69,6 +69,27 @@ comes from simulated prices, like a real Codex lane's); everything else is real.
 The demo never changes your clone. It prints the folder it built, so you can look around:
 `git -C <folder> log --all --oneline --graph` shows one branch per ticket.
 
+### The same demo in the app
+
+```bash
+uv run data-factory demo --app
+```
+
+This runs part 1, then opens the app in your browser at `http://127.0.0.1:8591/`:
+
+- **Tickets › New ticket:** type what you want in plain words (try "count the distinct values in
+  each column"), pick an AI and press **Draft it**. The AI reads the project in a throwaway copy
+  and fills in the form: summary, files, checkable "done when" lines and a test file. Check it and
+  press **Create**; a tests ticket for a different AI comes with it.
+- **Start**, then watch **Live:** one lane runs out of usage halfway through, rests, and the other
+  lane continues its unfinished file at once; the rested lane comes back to write the tests.
+- **History:** every run, what each AI cost, and the scorecard learned routing uses to pick
+  who gets the next ticket.
+
+`data-factory app` opens the same app on your own project and lanes. It listens on 127.0.0.1
+only, and every API call needs a token that is written into the page when it is served, so other
+websites cannot drive the factory through your browser.
+
 ## Use it with your own subscriptions
 
 1. **Log in to your CLIs** once, as you normally would: `claude` and/or `codex login`.
@@ -135,6 +156,8 @@ tickets:
 | `data-factory gate [all\|lint\|format\|test\|smoke\|protect]` | The deterministic checks, 0 tokens |
 | `data-factory bench A\|B\|C [--dry-run]` | One experiment run, judged by the hidden tests (see Results) |
 | `data-factory dashboard` | Opens the results dashboard in your browser |
+| `data-factory app [--port N] [--no-browser]` | The app: live lanes, tickets with Draft it, history |
+| `data-factory demo --app` | Demo part 1, then the app over the simulated lanes |
 
 Run each command as `uv run data-factory ...`, or activate `.venv` first.
 

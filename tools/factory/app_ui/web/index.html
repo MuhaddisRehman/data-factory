@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>data-factory</title>
+<link rel="stylesheet" href="style.css">
+<meta name="df-token" content="{{TOKEN}}">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">◆</span>
+    <div>
+      <div class="title">data-factory</div>
+      <div class="subtitle" id="project-name"></div>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="live" role="tab">Live</button>
+    <button class="tab" data-tab="tickets" role="tab">Tickets</button>
+    <button class="tab" data-tab="history" role="tab">History</button>
+  </nav>
+  <div class="run">
+    <span class="dot" id="run-dot"></span><span id="run-label">Stopped</span>
+    <button class="primary" id="start">Start</button>
+    <button id="stop" hidden>Stop</button>
+  </div>
+</header>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<main>
+  <!-- LIVE -->
+  <section class="panel active" id="tab-live">
+    <div class="lanes" id="lanes"></div>
+    <div class="split">
+      <div class="card">
+        <div class="card-head"><h2>What the factory is doing</h2><span class="muted small">every line the dispatcher logs</span></div>
+        <pre class="console" id="console"></pre>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Moments</h2></div>
+        <ol class="feed" id="feed"></ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- TICKETS -->
+  <section class="panel" id="tab-tickets">
+    <div class="card-head"><h2>Tickets</h2><button class="primary" type="button" id="new-ticket-button">New ticket</button></div>
+    <div class="board" id="board"></div>
+    <details class="card" id="new-ticket">
+      <summary>New ticket <span class="muted small">write it yourself, or describe it and let an AI draft it</span></summary>
+      <div class="draft-box">
+        <label>Describe it in your own words
+          <textarea id="nt-idea" rows="2" placeholder="count the distinct values in each column"></textarea></label>
+        <div class="row actions">
+          <label class="inline">Template <select id="nt-template"></select></label>
+          <label class="inline">Draft with <select id="nt-lane" aria-label="AI that drafts the ticket"></select></label>
+          <button type="button" class="primary" id="nt-draft">Draft it</button>
+          <span class="muted small" id="nt-draft-state" role="status"></span>
+        </div>
+        <small>The AI reads the project in a throwaway copy and fills in the form below. Nothing is created until you click Create.</small>
+      </div>
+      <form id="ticket-form" class="form">
+        <label>Summary <input name="summary" required placeholder="Count distinct values per column"></label>
+        <div class="row">
+          <label>Kind <select name="kind"><option value="impl">Change the code</option><option value="tests">Write tests</option></select></label>
+          <label>Difficulty <select name="difficulty"><option>easy</option><option selected>medium</option><option>hard</option></select></label>
+        </div>
+        <label>Files it touches (comma separated) <input name="files" placeholder="app/uniques.py"></label>
+        <label>Done when (one per line) <textarea name="acceptance" rows="3" placeholder="an empty frame gives {}"></textarea></label>
+        <label class="check"><input type="checkbox" name="with_tests" checked> Also create a tests ticket for it <small>A different AI writes its tests once this is built.</small></label>
+        <label id="nt-test-files">Test files (comma separated) <input name="test_files" placeholder="tests/test_uniques.py"></label>
+        <div class="row actions"><button class="primary" type="submit" id="nt-submit">Create ticket</button></div>
+      </form>
+    </details>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="panel" id="tab-history">
+    <div class="card">
+      <div class="card-head"><h2>Who gets the next ticket</h2>
+        <span class="muted small">expected cost per finished ticket = average cost ÷ pass rate (Beta prior, Thompson sampling)</span></div>
+      <div class="table-wrap"><table class="table" id="scorecard"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Each AI so far</h2></div>
+      <div class="table-wrap"><table class="table" id="lane-stats"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Every run</h2><span class="muted small">newest first, from .factory/runs.jsonl</span></div>
+      <div class="table-wrap"><table class="table" id="runs"></table></div>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

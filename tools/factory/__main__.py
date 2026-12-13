@@ -11,6 +11,8 @@
     data-factory gate [all|test|...]  # the deterministic checks (0 tokens)
     data-factory bench A|B|C          # the experiment (uses your subscriptions; --dry-run does not)
     data-factory dashboard            # the results in the browser (Streamlit)
+    data-factory app                  # the app: live lanes, tickets (Draft it), history
+    data-factory demo --app           # the app over the demo's simulated lanes
 
 `python -m tools.factory ...` works the same way.
 """
@@ -26,6 +28,8 @@ from .engine import Dispatcher
 from .model import blockers, lane_may_take, pick_ticket
 from .queues import make_queue
 from .routing import describe, lane_records
+
+APP_PORT = 8591
 
 
 def _run_history(config: dict) -> list[dict]:
@@ -113,6 +117,26 @@ def cmd_demo(target: Path | None) -> None:
     print("\nTo use your own subscriptions: data-factory doctor (see README.md).")
 
 
+def cmd_app(config: dict, port: int, should_open_browser: bool) -> None:
+    from .app_ui.controller import Controller
+    from .app_ui.server import serve
+
+    serve(Controller(config), port, should_open_browser)
+
+
+def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> None:
+    """Part 1 of the demo runs first, so the app opens with a run history to route by."""
+    import random
+
+    from .app_ui.controller import Controller
+    from .app_ui.server import serve
+    from .demo import ROUTING_SEED, demo_config, run_demo
+
+    project = run_demo(target, should_run_part_two=False)
+    print("\nPart 1 is done. In the app: Tickets > New ticket, describe it, Draft it, Create, then Start.\n")
+    serve(Controller(demo_config(project), rng=random.Random(ROUTING_SEED)), port, should_open_browser)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -125,6 +149,11 @@ def main() -> None:
     sub.add_parser("doctor")
     demo = sub.add_parser("demo", help="simulated lanes on a throwaway copy; no subscription needed")
     demo.add_argument("--dir", type=Path, default=None, help="empty folder to build the demo in")
+    demo.add_argument("--app", action="store_true", help="open the app over the demo")
+    app = sub.add_parser("app", help="the app in your browser (local only)")
+    for command in (demo, app):
+        command.add_argument("--port", type=int, default=APP_PORT)
+        command.add_argument("--no-browser", action="store_true", help="print the address only")
     bench = sub.add_parser("bench", help="run one experiment condition and score it with the hidden tests")
     bench.add_argument("condition", choices=["A", "B", "C"])
     bench.add_argument("--dry-run", action="store_true", help="simulated agents: no subscription, no tokens")
@@ -154,9 +183,15 @@ def main() -> None:
         run_condition(args.condition, is_dry_run=args.dry_run)
         return
     if args.command == "demo":
-        cmd_demo(args.dir)
+        if args.app:
+            cmd_demo_app(args.dir, args.port, not args.no_browser)
+        else:
+            cmd_demo(args.dir)
         return
     config = load_config()
+    if args.command == "app":
+        cmd_app(config, args.port, not args.no_browser)
+        return
     if args.command == "run":
         only = [n.strip() for n in args.lanes.split(",") if n.strip()]
         Dispatcher(config, make_queue(config)).run(once=args.once, only=only or None)

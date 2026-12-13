@@ -1,0 +1,11 @@
+{
+  "summary": "Count distinct values per column",
+  "difficulty": "medium",
+  "files": ["app/uniques.py"],
+  "acceptance": [
+    "count_unique(frame) in app/uniques.py returns {column name: number of distinct non-missing values}",
+    "missing values are not counted",
+    "an empty frame gives {}"
+  ],
+  "test_files": ["tests/test_uniques.py"]
+}
