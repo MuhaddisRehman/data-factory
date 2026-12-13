@@ -104,6 +104,7 @@ class YamlQueue:
 # ---------------------------------------------------------------------------- Jira
 
 FACTORY_TAG = "[factory]"
+CLEARED = "-"  # comment values are latest-wins and empty ones are skipped, so "-" stands for "none"
 
 
 def adf_to_text(node: Any) -> str:
@@ -224,6 +225,7 @@ def ticket_from_issue(issue: dict[str, Any], statuses: dict[str, str]) -> Ticket
         claimed_at=state.get("at", "") if status == "in_progress" else "",
         branch=state.get("branch", ""),
         built_lane=state.get("built_lane", ""),
+        resume_branch="" if state.get("resume_branch") == CLEARED else state.get("resume_branch", ""),
     )
 
 
@@ -294,6 +296,11 @@ class JiraQueue:
             self._comment(ticket.key, f"{FACTORY_TAG} " + " ".join(parts))
 
     def release(self, ticket: Ticket, status: str, note: str = "", **extra: Any) -> None:
+        if "resume_branch" in extra and not extra["resume_branch"]:
+            if ticket.resume_branch:
+                extra["resume_branch"] = CLEARED  # the handed-over work is now part of this ticket's branch
+            else:
+                del extra["resume_branch"]  # nothing to clear; skip the extra comment
         if extra:
             self.update(ticket, **extra)
         if note:

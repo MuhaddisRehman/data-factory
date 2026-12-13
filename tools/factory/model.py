@@ -24,6 +24,7 @@ class Ticket:
     claimed_at: str = ""
     branch: str = ""
     built_lane: str = ""
+    resume_branch: str = ""  # unfinished work left by a lane that hit its usage limit
     note: str = ""
 
     @classmethod
@@ -39,8 +40,20 @@ class Ticket:
         return {k: v for k, v in self.__dict__.items() if v not in ("", [], None)}
 
 
+BRANCH_PREFIX = "agent/"
+RESUME_NOTE = ("Another lane ({lane}) started this ticket and hit its usage limit. Its unfinished work "
+               "is already in your files: continue it, do not start over.")
+
+
 def branch_name(ticket: Ticket, lane: str) -> str:
-    return f"agent/{lane}/{ticket.key}-{ticket.kind}"
+    return f"{BRANCH_PREFIX}{lane}/{ticket.key}-{ticket.kind}"
+
+
+def resume_lane(branch: str) -> str:
+    """The lane that left unfinished work on `branch` (named by branch_name), or "" for none."""
+    if not branch.startswith(BRANCH_PREFIX):
+        return ""
+    return branch[len(BRANCH_PREFIX):].split("/", 1)[0]
 
 
 def lane_may_take(ticket: Ticket, lane_name: str, lane: dict[str, Any]) -> bool:
@@ -108,7 +121,7 @@ def covering_ticket(built: Ticket, tickets: list[Ticket]) -> Ticket | None:
 
 
 def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: str = "",
-                 tests_dir: str = "tests/") -> str:
+                 tests_dir: str = "tests/", resumed_from: str = "") -> str:
     lines = [
         f"# Ticket {ticket.key}: {ticket.summary}",
         "",
@@ -122,6 +135,8 @@ def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: st
             lines.append(f"You are writing tests for {covered.key} ({covered.summary}), already implemented here.")
     else:
         lines.append(f"Do not edit anything in {tests_dir}.")
+    if resumed_from:
+        lines += ["", RESUME_NOTE.format(lane=resumed_from)]
     if ticket.files:
         lines += ["", "Files:"] + [f"- {f}" for f in ticket.files]
     if ticket.acceptance:

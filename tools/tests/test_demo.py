@@ -27,7 +27,10 @@ class Demo(unittest.TestCase):
             cls.project = run_demo(cls.parent / "demo")
         cls.output = output.getvalue()
         lines = (cls.project / ".factory" / "runs.jsonl").read_text().splitlines()
-        cls.runs = {row["ticket"]: row for row in map(json.loads, lines)}
+        cls.runs = {row["ticket"]: row for row in map(json.loads, lines)}  # last run per ticket
+        cls.all_runs = {}
+        for row in map(json.loads, lines):
+            cls.all_runs.setdefault(row["ticket"], []).append(row)
 
     @staticmethod
     def root_state():
@@ -55,8 +58,16 @@ class Demo(unittest.TestCase):
 
     def test_learned_routing_gives_the_unassigned_ticket_to_the_cheaper_lane(self):
         # part 1 logged sim-codex as cheaper per finished impl ticket (simulated prices)
-        self.assertEqual(self.runs["DEMO-5"]["lane"], "sim-codex")
+        self.assertEqual(self.all_runs["DEMO-5"][0]["lane"], "sim-codex")
         self.assertIn("routed DEMO-5", self.output)
+
+    def test_lane_that_hits_its_limit_hands_its_unfinished_file_to_the_other(self):
+        first, last = self.all_runs["DEMO-5"]
+        self.assertEqual((first["lane"], first["outcome"]), ("sim-codex", "quota"))
+        self.assertEqual((last["lane"], last["outcome"], last["resumed_from"]), ("sim-claude", "built", "sim-codex"))
+        self.assertIn("[sim-codex] hit its usage limit", self.output)
+        self.assertIn("DEMO-5 continues the unfinished work of sim-codex", self.output)
+        self.assertEqual(self.runs["DEMO-6"]["lane"], "sim-codex")  # back from its rest, it writes the tests
 
     def test_usage_is_parsed_from_both_output_formats(self):
         self.assertEqual(self.runs["DEMO-1"]["cost_source"], "reported")   # claude-style output

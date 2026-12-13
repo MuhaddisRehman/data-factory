@@ -6,7 +6,9 @@ The factory runs it exactly like a real lane CLI, inside the ticket's git worktr
 
 It reads the ticket from .factory/task.md and copies the prepared files from demo/solutions/<KEY>/.
 If demo/solutions/<KEY>.first-try/ exists, the first attempt uses that (buggy) version instead, so
-the demo shows a gate catching a bug and the retry fixing it. It then prints token usage in the
+the demo shows a gate catching a bug and the retry fixing it. If demo/solutions/<KEY>.cut-off/
+exists, the first lane to take the ticket writes those half-done files and then stops with a usage-limit
+message, so the demo shows another lane continuing the unfinished work. It then prints token usage in the
 same format as the real CLI it imitates. The numbers are made up and the output says so.
 """
 
@@ -23,6 +25,8 @@ SOLUTIONS_DIR = Path(__file__).resolve().parent / "solutions"
 TASK_FILE = Path(".factory/task.md")
 TICKET_KEY = re.compile(r"^# Ticket (\S+):", re.MULTILINE)
 RETRY_MARKER = "Your previous attempt failed"
+RESUME_MARKER = "hit its usage limit"  # in the task when another lane left unfinished work
+LIMIT_MESSAGE = "[simulated] usage limit reached, try again later"
 THINKING_SECONDS = 1.0
 SIMULATED_CONTEXT_TOKENS = 24_000  # roughly what a real agent reads before it starts
 CHARACTERS_PER_TOKEN = 4
@@ -68,6 +72,13 @@ def main() -> int:
         print("[simulated] no ticket found in .factory/task.md", file=sys.stderr)
         return 1
     key = match.group(1)
+    cut_off = SOLUTIONS_DIR / f"{key}.cut-off"
+    if cut_off.is_dir() and RESUME_MARKER not in task_text:
+        time.sleep(THINKING_SECONDS)
+        written = copy_solution(cut_off)
+        print(usage_report(vendor, task_text, written))  # tokens spent before the limit still count
+        print(LIMIT_MESSAGE, file=sys.stderr)
+        return 1
     first_try = SOLUTIONS_DIR / f"{key}.first-try"
     is_retry = RETRY_MARKER in task_text
     source = first_try if first_try.is_dir() and not is_retry else SOLUTIONS_DIR / key

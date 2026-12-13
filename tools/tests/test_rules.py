@@ -17,6 +17,7 @@ from tools.factory.model import (  # noqa: E402
     gate_failure_summary,
     lost_claim_race,
     pick_ticket,
+    resume_lane,
 )
 from tools.factory.queues import (  # noqa: E402
     YamlQueue,
@@ -110,6 +111,17 @@ class Scheduling(unittest.TestCase):
         for needle in ("AGENTS.md", "Do not edit anything in tests/", "armor reduces damage", "[test] FAILED"):
             self.assertIn(needle, prompt)
 
+    def test_prompt_tells_a_resuming_lane_to_continue_not_restart(self):
+        prompt = build_prompt(Ticket(key="G-1", summary="armor"), resumed_from="codex")
+        self.assertIn("Another lane (codex) started this ticket and hit its usage limit", prompt)
+        self.assertIn("continue it, do not start over", prompt)
+        self.assertNotIn("Another lane", build_prompt(Ticket(key="G-1", summary="armor")))
+
+    def test_resume_lane_is_read_from_the_branch_name(self):
+        self.assertEqual(resume_lane("agent/codex/G-1-impl"), "codex")
+        self.assertEqual(resume_lane(""), "")
+        self.assertEqual(resume_lane("feature/x"), "")
+
 
 class YamlQueueTests(unittest.TestCase):
     def setUp(self):
@@ -143,6 +155,15 @@ class YamlQueueTests(unittest.TestCase):
         queue.release(t, "built", branch="agent/claude/G-1-impl", built_lane="claude")
         fresh = queue.tickets()[0]
         self.assertEqual((fresh.status, fresh.claimed_by, fresh.built_lane), ("built", "", "claude"))
+
+    def test_resume_branch_is_stored_on_release_and_cleared_by_an_empty_value(self):
+        queue = YamlQueue(self.path)
+        t = queue.claim(queue.tickets()[0], "me", "codex")
+        queue.release(t, "todo", resume_branch="agent/codex/G-1-impl")
+        self.assertEqual(queue.tickets()[0].resume_branch, "agent/codex/G-1-impl")
+        t = queue.claim(queue.tickets()[0], "me", "claude")
+        queue.release(t, "built", resume_branch="")
+        self.assertEqual(queue.tickets()[0].resume_branch, "")
 
 
 class JiraParsing(unittest.TestCase):
@@ -188,6 +209,21 @@ class JiraParsing(unittest.TestCase):
         todo = {"key": "K-2", "fields": {"summary": "x", "labels": ["factory"],
                 "status": {"name": "To Do", "statusCategory": {"key": "indeterminate"}}}}
         self.assertEqual(ticket_from_issue(todo, statuses).status, "todo")
+
+    def test_resume_branch_comment_and_its_clear_marker(self):
+        statuses = {"todo": "To Do", "in_progress": "In Progress", "review": "In Review"}
+
+        def issue(*comments):
+            bodies = [{"body": {"type": "doc", "content": [{"type": "paragraph", "content": [
+                {"type": "text", "text": text}]}]}} for text in comments]
+            return {"key": "K-3", "fields": {"summary": "x", "labels": ["factory"],
+                    "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+                    "comment": {"comments": bodies}}}
+
+        saved = "[factory] resume_branch=agent/codex/K-3-impl"
+        self.assertEqual(ticket_from_issue(issue(saved), statuses).resume_branch, "agent/codex/K-3-impl")
+        cleared = issue(saved, "[factory] resume_branch=-")
+        self.assertEqual(ticket_from_issue(cleared, statuses).resume_branch, "")
 
 
 class StackProfile(unittest.TestCase):

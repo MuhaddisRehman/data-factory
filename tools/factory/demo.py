@@ -8,12 +8,15 @@ works on a copy in a new folder and prints where that folder is.
 
 It runs in two parts. Part 1: four tickets, each pinned to a lane. Part 2: two new tickets with no
 lane, which learned routing hands out using the runs part 1 just logged (tools/factory/routing.py).
+In part 2 the first lane hits a (simulated) usage limit halfway through, and the other lane
+continues its unfinished file instead of starting over.
 """
 
 from __future__ import annotations
 
 import random
 import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -35,6 +38,7 @@ ROUTING_SEED = 591  # fixed, so the demo routes the same way every time it is sh
 # the factory estimates its cost from these, so both lanes have a cost to route by.
 SIMULATED_CODEX_PRICES = {"input": 0.10, "cached_input": 0.01, "cache_write": 0.0, "output": 0.50}
 LEARNED_TICKETS = "tickets-learned.yaml"
+COOLDOWN_MINUTES = 0.05  # a lane that hits the simulated limit rests 3 seconds, not an hour
 
 
 def _git(args: list[str], cwd: Path) -> None:
@@ -61,7 +65,7 @@ def demo_config(project: Path) -> dict[str, Any]:
     """The project's own factory.yaml with the real lanes swapped for two simulated ones."""
     config = load_config(project)
     agent = str(project / "demo" / "sim_agent.py")
-    sim_lane = {"enabled": True, "takes": ["easy", "medium", "hard"], "cooldown_minutes": 1,
+    sim_lane = {"enabled": True, "takes": ["easy", "medium", "hard"], "cooldown_minutes": COOLDOWN_MINUTES,
                 "limit_patterns": ["usage limit"], "timeout_minutes": 5}
     config.update({
         "worker": "demo", "queue": "yaml", "yaml_queue_path": "tickets.yaml",
@@ -92,7 +96,8 @@ def run_demo(target: Path | None = None) -> Path:
     _run_until_done(dispatcher, queue)
     learned = yaml.safe_load((project / "demo" / LEARNED_TICKETS).read_text(encoding="utf-8"))
     queue.add(learned["tickets"])
-    print("\nPart 2: two new tickets with no lane. Learned routing picks one from the runs above\n")
+    print("\nPart 2: two new tickets with no lane. Learned routing picks a lane from the runs above;"
+          "\nthat lane hits its usage limit halfway, and the other one takes over its unfinished file\n")
     _run_until_done(dispatcher, queue)
     return project
 
@@ -101,4 +106,15 @@ def _run_until_done(dispatcher: Dispatcher, queue: YamlQueue) -> None:
     for _ in range(MAX_ROUNDS):
         if not any(ticket.status == "todo" for ticket in queue.tickets()):
             break
+        runs_before = len(dispatcher._run_history())
         dispatcher.run(once=True)
+        if len(dispatcher._run_history()) == runs_before:
+            _wait_for_resting_lanes(dispatcher)
+
+
+def _wait_for_resting_lanes(dispatcher: Dispatcher) -> None:
+    """A round did nothing: the tickets left are ones only a resting lane may take (tests by a
+    different lane than the one that built them). Wait until that lane may work again."""
+    rest = max(dispatcher.cooldown_until.values(), default=0.0) - time.monotonic()
+    if rest > 0:
+        time.sleep(rest)

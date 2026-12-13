@@ -95,8 +95,11 @@ The demo never changes your clone. It prints the folder it built, so you can loo
    uv run data-factory stats        # runs, pass rate, gate failures, tokens and cost per lane
    ```
 
-Real lanes spend your plan's usage. When a lane hits its limit, the factory puts the ticket back
-in the queue and rests that lane (`cooldown_minutes`).
+Real lanes spend your plan's usage. When a lane hits its limit, the factory rests that lane
+(`cooldown_minutes`) and puts the ticket back in the queue. If the lane had already written
+something, that unfinished work is committed and pushed on its branch (`resume_branch` on the
+ticket), and the next lane starts from it, told to continue rather than start over. The gates
+still check every commit against the ticket's original base, the unfinished one included.
 
 ### Tickets
 

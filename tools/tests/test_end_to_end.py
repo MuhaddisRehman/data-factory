@@ -26,6 +26,15 @@ FAKE_LANE = textwrap.dedent('''
         print("Error: usage limit reached, try again at 5pm"); sys.exit(1)
     key = re.search(r"# Ticket (\\S+):", task).group(1)
     files = re.findall(r"^- (\\S+/\\S+)$", task, re.M)
+    if mode == "partial":  # writes half the work, then runs out
+        for f in files:
+            p = Path(f)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text((p.read_text() if p.exists() else "") + f"# {key} half done by partial\\n")
+        print("Error: usage limit reached, try again at 5pm"); sys.exit(1)
+    if "hit its usage limit" in task:  # the factory's note that another lane left unfinished work
+        for f in files:
+            Path(f).write_text(Path(f).read_text() + "# resumed\\n")
     for f in files:
         p = Path(f)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +162,27 @@ class TwoPeopleOneQueue(unittest.TestCase):
         self.assertEqual(tired.step("claude"), "quota")
         self.assertEqual(self.status(queue)["GAME-1"], "todo")
         self.assertEqual(tired.step("claude"), "cooling")
+        self.assertEqual(queue.tickets()[0].resume_branch, "")  # no edits: the next lane starts fresh
+
+    def test_unfinished_work_is_continued_by_the_next_lane(self):
+        tired, queue = self.dispatcher("muhaddis", "codex", "partial", ["medium"])
+        self.assertEqual(tired.step("codex"), "quota")
+        ticket = queue.tickets()[0]
+        self.assertEqual((ticket.status, ticket.resume_branch), ("todo", "agent/codex/GAME-1-impl"))
+        self.assertIn("agent/codex/GAME-1-impl", self.remote_branches())  # pushed, so anyone can resume
+
+        fresh, _ = self.dispatcher("friend", "claude", "claude", ["medium"])
+        self.assertEqual(fresh.step("claude"), "built")  # protect gate checked both lanes' commits
+        self.assertEqual(queue.tickets()[0].resume_branch, "")
+        show = subprocess.run(["git", "show", "agent/claude/GAME-1-impl:app/player_stats.py"], cwd=self.remote,
+                              capture_output=True, text=True).stdout
+        self.assertIn("# GAME-1 half done by partial\n# resumed\n# GAME-1 by claude", show)
+        log = subprocess.run(["git", "log", "--format=%s", "agent/claude/GAME-1-impl"], cwd=self.remote,
+                             capture_output=True, text=True).stdout
+        self.assertIn("GAME-1: unfinished, codex hit its usage limit", log)
+        rows = [json.loads(line) for line in (self.clone / ".factory" / "runs.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["lane"], r["outcome"], r["resumed_from"]) for r in rows],
+                         [("codex", "quota", None), ("claude", "built", "codex")])
 
     def test_run_log_feeds_stats(self):
         d, _ = self.dispatcher("muhaddis", "gemini", "gemini", ["medium"])

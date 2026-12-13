@@ -25,6 +25,7 @@ from .model import (
     lost_claim_race,
     matches_limit,
     ready_tickets,
+    resume_lane,
 )
 from .queues import now_iso
 from .routing import choose_lane, describe, lane_records
@@ -208,6 +209,10 @@ class Dispatcher:
         by_key = {t.key: t for t in tickets}
         covered = by_key.get(ticket.covers) if ticket.covers else None
         base_branch = covered.branch if covered else self.main
+        # A ticket left unfinished by a lane that hit its limit starts from that lane's work. The gates
+        # still compare against base_branch, so the unfinished commit is checked like any other.
+        start_branch = ticket.resume_branch or base_branch
+        resumed_from = resume_lane(ticket.resume_branch)
         branch = branch_name(ticket, lane_name)
         wt_root = (self.root / self.config.get("worktrees_dir", "../worktrees")).resolve()
         path = wt_root / f"{ticket.key}-{lane_name}"
@@ -218,13 +223,16 @@ class Dispatcher:
         if path.exists():
             self._git(["worktree", "remove", "--force", str(path)], self.root)
         wt_root.mkdir(parents=True, exist_ok=True)
-        code, out = self._git(["worktree", "add", "-B", branch, str(path), self._ref(base_branch)], self.root)
+        code, out = self._git(["worktree", "add", "-B", branch, str(path), self._ref(start_branch)], self.root)
         if code != 0:
             self.queue.release(ticket, "todo", note=f"Could not create worktree: {out[-300:]}")
             self.log(lane_name, f"{ticket.key} worktree failed: {out.strip()[-200:]}")
             return "error"
 
+        if resumed_from:
+            self.log(lane_name, f"{ticket.key} continues the unfinished work of {resumed_from}")
         outcome, last_failure, attempts = "needs_human", "", 0
+        resume_branch = ticket.resume_branch  # kept if this lane also stops before changing anything
         usage: Usage | None = None  # summed over attempts; an attempt without usage makes cost unknown
         gate_failures = 0
         max_attempts = int(self.config.get("max_attempts", 2))
@@ -238,7 +246,7 @@ class Dispatcher:
         for attempts in range(1, max_attempts + 1):
             task = path / ".factory" / "task.md"
             task.parent.mkdir(exist_ok=True)
-            task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir), encoding="utf-8")
+            task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from), encoding="utf-8")
             if lane.get("isolation") == "docker":
                 container = container_name(lane_name, ticket.key)
                 self.runner(["docker", "rm", "-f", container], path, 60)  # leftover from a crash
@@ -250,10 +258,13 @@ class Dispatcher:
             attempt_usage = lane_usage(out, lane)
             usage = attempt_usage if usage is None else usage + attempt_usage
             if matches_limit(limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []):
-                minutes = int(lane.get("cooldown_minutes", 60))
+                minutes = float(lane.get("cooldown_minutes", 60))
                 self.cooldown_until[lane_name] = time.monotonic() + minutes * 60
                 outcome = "quota"
-                self.log(lane_name, f"hit its usage limit; cooling down {minutes} min")
+                self.log(lane_name, f"hit its usage limit; cooling down {minutes:g} min")
+                if self._save_unfinished(ticket, lane_name, branch, path):
+                    self.log(lane_name, f"{ticket.key}: saved its unfinished work on {branch} for the next lane")
+                    resume_branch = branch
                 break
             for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
                 self.runner(fix, path, 300)
@@ -262,9 +273,7 @@ class Dispatcher:
                 last_failure = f"The lane made no file changes (exit {code}). Output tail:\n{out[-800:]}"
                 self.log(lane_name, f"{ticket.key} attempt {attempts}: no changes")
                 continue
-            message = (f"{ticket.key}: {ticket.summary}\n\nAgent-Lane: {lane_name}\n"
-                       f"Agent-Kind: {ticket.kind}\nAgent-Worker: {self.worker}")
-            self._git(["commit", "-q", "-m", message], path)
+            self._git(["commit", "-q", "-m", self._commit_message(ticket, lane_name, ticket.summary)], path)
             gcode, gout = self.runner(gate_cmd, path, 900)
             if gcode == 0:
                 outcome = "passed"
@@ -275,32 +284,53 @@ class Dispatcher:
             why = gate_failure_summary(gout)
             self.log(lane_name, f"{ticket.key} attempt {attempts}: gates failed" + (f": {why}" if why else ""))
 
-        result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets)
+        result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets, resume_branch)
         self._git(["worktree", "remove", "--force", str(path)], self.root)
         self._record({"at": now_iso(), "worker": self.worker, "lane": lane_name, "ticket": ticket.key,
                       "kind": ticket.kind, "difficulty": ticket.difficulty, "attempts": attempts,
                       "outcome": result, "seconds": round(time.monotonic() - started),
-                      "gate_failures": gate_failures, **(usage or Usage()).as_record()})
+                      "gate_failures": gate_failures, "resumed_from": resumed_from or None,
+                      **(usage or Usage()).as_record()})
         return result
 
+    def _commit_message(self, ticket: Ticket, lane_name: str, subject: str) -> str:
+        """Trailers name the lane and the kind, so the protect gate checks each commit by its own kind."""
+        return (f"{ticket.key}: {subject}\n\nAgent-Lane: {lane_name}\n"
+                f"Agent-Kind: {ticket.kind}\nAgent-Worker: {self.worker}")
+
+    def _save_unfinished(self, ticket: Ticket, lane_name: str, branch: str, path: Path) -> bool:
+        """Commits whatever the lane wrote before its limit hit, and pushes it, so the next lane can
+        continue instead of starting over. False when the lane changed nothing."""
+        self._git(["add", "-A"], path)
+        if self._git(["diff", "--cached", "--quiet"], path)[0] == 0:
+            return False
+        subject = f"unfinished, {lane_name} hit its usage limit"
+        self._git(["commit", "-q", "-m", self._commit_message(ticket, lane_name, subject)], path)
+        if self.has_remote:
+            self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
+        return True
+
     def _hand_off(self, ticket: Ticket, lane_name: str, branch: str, outcome: str, failure: str,
-                  covered: Ticket | None, tickets: list[Ticket]) -> str:
+                  covered: Ticket | None, tickets: list[Ticket], resume_branch: str = "") -> str:
         if outcome == "quota":
-            self.queue.release(ticket, "todo", note=f"{lane_name} hit its usage limit; back in the queue.")
+            note = f"{lane_name} hit its usage limit; back in the queue."
+            if resume_branch:
+                note += f" Its unfinished work is on {resume_branch}; the next lane continues it."
+            self.queue.release(ticket, "todo", note=note, resume_branch=resume_branch)
             return "quota"
         if outcome != "passed":
             note = f"Gates still failing after retries on {lane_name}. Last output:\n{failure[-1500:]}"
-            self.queue.release(ticket, "needs_human", note=note, branch=branch)
+            self.queue.release(ticket, "needs_human", note=note, branch=branch, resume_branch="")
             self.log(lane_name, f"{ticket.key} -> needs_human")
             return "needs_human"
         if self.has_remote:
             self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
         if ticket.kind == "impl" and covering_ticket(ticket, tickets):
-            self.queue.release(ticket, "built", branch=branch, built_lane=lane_name)
+            self.queue.release(ticket, "built", branch=branch, built_lane=lane_name, resume_branch="")
             self.log(lane_name, f"{ticket.key} built; waiting for its tests ticket")
             return "built"
         pr_note = self._open_pr(ticket, branch, covered)
-        self.queue.release(ticket, "review", note=pr_note, branch=branch)
+        self.queue.release(ticket, "review", note=pr_note, branch=branch, resume_branch="")
         if covered:
             self.queue.release(covered, "review", note=f"Reviewed together with {ticket.key}: {pr_note}")
         self.log(lane_name, f"{ticket.key} -> review ({pr_note})")
