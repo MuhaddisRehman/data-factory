@@ -13,8 +13,10 @@ Started Sun 2026-12-13. Approved plan below; tick the Progress list as each step
   (New ticket, Draft it, Create + tests ticket, Put back), History (scorecard, per AI, every run).
   Lanes on/off on the Live cards. Left out: Settings (name), Setup (doctor). Checked in Chrome and
   over HTTP: draft -> create DEMO-5/6 -> Start -> codex limit, claude continues the same second.
-- [ ] Step 3: script v3 in plain language (waits for steps 1–2; the user approves it)
-- [ ] Step 4: video (only when the user says so; ElevenLabs credits asked first)
+- [x] Step 3: script v3 in plain language (`docs/video/option-2-script.md`): approved by the user
+- [ ] Step 4: video. Antigravity built a silent draft 3 from `docs/video/antigravity-video-prompt.md`;
+  drafts 4–6 (in `video-option2/`, outside this repo) use real screen recordings, ElevenLabs
+  narration and spotlights/callouts on every beat. Left: final cut with subtitles, then submit
 
 
 ## Context
