@@ -75,7 +75,8 @@ The demo never changes your clone. It prints the folder it built, so you can loo
 uv run data-factory demo --app
 ```
 
-This runs part 1, then opens the app in your browser at `http://127.0.0.1:8591/`:
+This runs part 1, then opens **Handoff**, the data-factory app, in your browser at
+`http://127.0.0.1:8591/`:
 
 - **Tickets › New ticket:** type what you want in plain words (try "count the distinct values in
   each column"), pick an AI and press **Draft it**. The AI reads the project in a throwaway copy

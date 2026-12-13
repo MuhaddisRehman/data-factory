@@ -37,7 +37,7 @@ def make_server(controller: Controller, port: int = 0) -> ThreadingHTTPServer:
     token = secrets.token_urlsafe(TOKEN_BYTES)
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "DataFactory"
+        server_version = "Handoff"
 
         def log_message(self, *args: Any) -> None:  # keep the terminal quiet
             pass
@@ -155,7 +155,7 @@ def serve(controller: Controller, port: int, should_open_browser: bool = True) -
     """Runs the app until Ctrl+C."""
     server = make_server(controller, port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    print(f"data-factory app: {url}  (Ctrl+C to quit)", flush=True)
+    print(f"Handoff app: {url}  (Ctrl+C to quit)", flush=True)
     if should_open_browser:
         open_browser_quietly(url)
     try:
