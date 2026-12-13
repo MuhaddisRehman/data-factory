@@ -4,11 +4,13 @@
 **Brief (Options 2 & 3, "AI-Based Data Science Tool / Simulation Website Clone"):**
 1. Complete, well-documented codebase with a README (setup instructions) in a **public** GitHub repo.
 2. 3-minute video **narrated with ElevenLabs**: project overview + **live walkthrough of working features**.
-   Name `firstname_rollnumber.mp4`. Two options share that name: asked the teacher (message sent
-   2026-12-11, waiting). Working names: `muhaddis_mscs26002_option2.mp4` / `..._option3.mp4`.
+   Name `firstname_rollnumber.mp4`. Two options share that name: the question goes in the email to
+   the teacher (drafted Sun 2026-12-13; no earlier message was sent). Working names:
+   `muhaddis_mscs26002_option2.mp4` / `..._option3.mp4`.
 3. Submit: repo URL via Add > Link, upload the `.mp4`.
 
-**Fit check:** message also asks whether this framing fits Option 2. If the answer is no, fall back
+**Fit check:** the same email asks whether this framing fits Option 2, with a link to the overview
+page (`docs/showcase/site/`, deployed from GitHub to Vercel; app shown as **Handoff**). If the answer is no, fall back
 to the benchmark's CSV tool (below) as the deliverable: stages A-C are needed either way.
 
 ## The idea
@@ -227,7 +229,7 @@ data-factory/
 
 ## Open
 
-- Teacher's answers: fit + video names.
+- Teacher's answers: fit + video names (email drafted Sun 2026-12-13; he sends it).
 - Claude wrote stages A-D: he must be able to explain the gates, the bench design (hidden
   tests, same goal, pinned models) and the Beta prior in a viva.
 - Option 3 (algo-steps) is also due Sun 2026-12-13 23:59 (confirmed 2026-12-12): both videos share Sunday.
