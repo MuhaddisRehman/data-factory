@@ -52,10 +52,27 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
   recommendation) and `analytics/dashboard.py` (`data-factory dashboard`, light theme, small
   multiples, tables). 84 tests + gate pass.
 - **README results section** written (pilot caveat, list-price note).
-- Not done: Docker sandbox (stage E), second A/B/C round.
+- **Learned routing, done** (Sun 2026-12-13, uncommitted at time of writing): after he judged the
+  project "an experiment with no long-term use", the factory now *acts* on its run log.
+  `tools/factory/routing.py`: per (kind, difficulty), each lane's pass rate is Beta(1 + passes,
+  1 + failures); Thompson sampling draws one rate per lane, score = mean cost / draw, lowest wins.
+  Busy, resting (usage limit) and rule-excluded lanes are skipped; `takes`, a ticket's `lane:` and
+  "tests by another lane" always win. `routing: learned` in `factory.yaml`; `plan` shows the numbers.
+  Demo has a part 2 (DEMO-5/6, `demo/tickets-learned.yaml`) routed from part 1's runs, seed 591,
+  sim-codex gets simulated prices. 105 tests + gate pass.
+- **Now: [app-and-handoff.md](app-and-handoff.md)** (approved Sun 2026-12-13): carry-over when a lane
+  hits its limit, port of Game Factory's app (tickets, Draft it), then script v3, then video. Its
+  Progress list says where to resume.
+- **Video reframed** around the product ("one team from the subscriptions you already pay for"),
+  routing as the data science; script v2 in `docs/video/option-2-script.md`, project in
+  `05FinalProject/video-option2/` (silent drafts in `renders/`). Narration (Julian, eleven_v4) waits
+  for his approval.
+- Not done: Docker sandbox (stage E), second A/B/C round. `data-factory plan` crashes when the repo
+  root has no `tickets.yaml` (pre-existing).
 
 ### Resume here (next session)
 
+0. **Follow [app-and-handoff.md](app-and-handoff.md)**: resume at the first unticked Progress step.
 1. ~~Secret scan~~ **done** (Sat 2026-12-12): no keys, `.env` or `lanes.local.yaml` in tree or history;
    commit emails rewritten to the GitHub no-reply address (hashes changed).
 2. ~~Public repo~~ **done**: https://github.com/MuhaddisRehman/data-factory, `main` pushed.
