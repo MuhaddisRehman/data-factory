@@ -62,6 +62,8 @@ tickets, and spreading those tickets across vendors, change token use, cost and 
   "tests by another lane" always win. `routing: learned` in `factory.yaml`; `plan` shows the numbers.
   Demo has a part 2 (DEMO-5/6, `demo/tickets-learned.yaml`) routed from part 1's runs, seed 591,
   sim-codex gets simulated prices. 105 tests + gate pass.
+- **Next, approved: [installable-app.md](installable-app.md)**: one-file install, setup
+  wizard, any project. Phase 0 only before the deadline; the rest after submission.
 - **Now: [app-and-handoff.md](app-and-handoff.md)** (approved Sun 2026-12-13): carry-over when a lane
   hits its limit, port of Game Factory's app (tickets, Draft it), then script v3, then video. Its
   Progress list says where to resume.
