@@ -8,7 +8,11 @@ Started Sun 2026-12-13. Approved plan below; tick the Progress list as each step
 - [x] Step 1: carry-over handoff (engine, model, queue, demo part 2, tests): done, commit `b0207d3` (routing: `482fcfa`).
   111 tests + gate pass. Demo: codex hits the limit at 09:53:39, claude claims DEMO-5 and continues
   the same second, codex returns after its 3 s rest and writes DEMO-6.
-- [ ] Step 2: app port (`app_ui/`: server, web, drafting, controller; `data-factory app`; tests)
+- [x] Step 2: app port, reduced (`tools/factory/app_ui/`: server, web, drafting, controller;
+  `data-factory app`, `demo --app`; 13 tests, 124 in all): done, commit `a40b9a6`. Tabs: Live, Tickets
+  (New ticket, Draft it, Create + tests ticket, Put back), History (scorecard, per AI, every run).
+  Lanes on/off on the Live cards. Left out: Settings (name), Setup (doctor). Checked in Chrome and
+  over HTTP: draft -> create DEMO-5/6 -> Start -> codex limit, claude continues the same second.
 - [ ] Step 3: script v3 in plain language (waits for steps 1–2; the user approves it)
 - [ ] Step 4: video (only when the user says so; ElevenLabs credits asked first)
 
