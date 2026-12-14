@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from .config import ROOT, load_config, stack_profile
+from .config import BUILD_OUTPUT, ROOT, load_config, stack_profile
 from .engine import Dispatcher, run_cmd
 from .queues import YamlQueue, now_iso
 from .usage import Usage, lane_usage
@@ -42,7 +42,7 @@ RESULTS_DIR = ROOT / "data" / "bench"
 # Never visible to an agent: the judge, the prepared answers, earlier results, the ticket queue.
 COPY_IGNORE = shutil.ignore_patterns(
     ".git", ".factory", "__pycache__", ".venv", "*_cache", "lanes.local.yaml", "tickets.yaml*",
-    "bench", "solutions", "data", "docs",
+    "bench", "solutions", "data", "docs", *BUILD_OUTPUT,
 )
 # Pinned so every condition uses the same models; Codex does not print its model name otherwise.
 BENCH_MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6-luna"}

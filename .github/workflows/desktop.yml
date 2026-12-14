@@ -1,0 +1,118 @@
+name: desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: uv run python -m unittest tools.tests.test_engine_service tools.tests.test_app -v
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
+  shell:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries for the web view
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Rust tests and lint
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - run: pnpm tauri build
+
+  # M0 packaging spike: build the engine both ways, time its start, and scan it on Windows.
+  engine-packaging:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+        layout: [onedir, onefile]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Build the engine
+        shell: bash
+        run: |
+          separator=":"; [ "$RUNNER_OS" = "Windows" ] && separator=";"
+          uv run --with pyinstaller pyinstaller --noconfirm --${{ matrix.layout }} \
+            --name factory-engine --distpath dist-engine --paths . \
+            --add-data "tools/factory/app_ui/web${separator}tools/factory/app_ui/web" \
+            --exclude-module streamlit --exclude-module groq --exclude-module pandas \
+            desktop/engine/factory_engine.py
+      - name: Make a test project
+        shell: bash
+        run: |
+          uv run python -c "import sys; sys.path.insert(0, '.'); from pathlib import Path; \
+          from tools.factory.demo import make_workspace; \
+          print(make_workspace(Path('spike-project')))"
+      - name: Time the start
+        shell: bash
+        run: |
+          engine=dist-engine/factory-engine
+          [ "${{ matrix.layout }}" = "onedir" ] && engine=dist-engine/factory-engine/factory-engine
+          [ "$RUNNER_OS" = "Windows" ] && engine="$engine.exe"
+          du -sh dist-engine
+          uv run python desktop/engine/measure_start.py "$engine" spike-project/project 5
+      - name: Scan with Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$PWD\dist-engine" -DisableRemediation
+          Write-Output "Defender exit code: $LASTEXITCODE (0 = nothing found, 2 = threat found)"

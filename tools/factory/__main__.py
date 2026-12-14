@@ -13,6 +13,8 @@
     data-factory dashboard            # the results in the browser (Streamlit)
     data-factory app                  # the app: live lanes, tickets (Draft it), history
     data-factory demo --app           # the app over the demo's simulated lanes
+    data-factory serve                # the engine for the desktop app (no page; prints a handshake)
+    data-factory serve --demo         # the same over a fresh demo project with simulated lanes
 
 `python -m tools.factory ...` works the same way.
 """
@@ -137,6 +139,28 @@ def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> N
     serve(Controller(demo_config(project), rng=random.Random(ROUTING_SEED)), port, should_open_browser)
 
 
+def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]) -> None:
+    """The desktop app's engine. Everything except the handshake line goes to stderr, so the
+    desktop shell can read stdout without the demo's or the lanes' chatter in the way."""
+    import random
+    import sys
+    import tempfile
+
+    from .app_ui.controller import Controller
+    from .app_ui.server import serve_headless
+    from .demo import ROUTING_SEED, demo_config, make_workspace
+
+    handshake_out = sys.stdout
+    sys.stdout = sys.stderr  # for the rest of this process
+    if is_demo:
+        parent = Path(tempfile.mkdtemp(prefix="workshop-demo-"))
+        config = demo_config(make_workspace(parent))
+        controller = Controller(config, rng=random.Random(ROUTING_SEED))
+    else:
+        controller = Controller(load_config(project.resolve()) if project else load_config())
+    serve_headless(controller, port, tuple(origins), handshake_out=handshake_out)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -158,6 +182,12 @@ def main() -> None:
     bench.add_argument("condition", choices=["A", "B", "C"])
     bench.add_argument("--dry-run", action="store_true", help="simulated agents: no subscription, no tokens")
     sub.add_parser("dashboard", help="open the results dashboard in your browser")
+    serve_parser = sub.add_parser("serve", help="the engine for the desktop app")
+    serve_parser.add_argument("--project", type=Path, default=None, help="project folder")
+    serve_parser.add_argument("--demo", action="store_true", help="a fresh demo project instead")
+    serve_parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
+    serve_parser.add_argument("--allow-origin", action="append", default=[],
+                              help="another page origin to accept, e.g. the dev server's")
     gate = sub.add_parser("gate", add_help=False)
     gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -181,6 +211,9 @@ def main() -> None:
         from .bench import run_condition
 
         run_condition(args.condition, is_dry_run=args.dry_run)
+        return
+    if args.command == "serve":
+        cmd_serve(args.project, args.demo, args.port, args.allow_origin)
         return
     if args.command == "demo":
         if args.app:

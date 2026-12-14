@@ -7,7 +7,7 @@ Tick the Progress list as each milestone finishes.
 
 ## Progress
 - [x] Web visual MVP (`tools/factory/app_ui/web/workshop/preview.*`)
-- [ ] M0 Foundations
+- [ ] M0 Foundations: built and checked on Linux (Tue 2026-12-15); waiting for the first CI run on macOS and Windows
 - [ ] M1a Sessions (multi-session engine)
 - [ ] M1b Scene
 - [ ] M2 Live output
@@ -106,8 +106,8 @@ turn-around fixes.
   - Python follows `AGENTS.md` and ruff.
 
 ### Engine as a service (Python)
-- **`data-factory serve --headless --port 0 --project PATH`:**
-  - prints one line of JSON, `{port, token}`, on stdout for the shell, then serves;
+- **`data-factory serve [--project PATH | --demo] [--port 0] [--allow-origin URL]`** (always headless):
+  - prints one line, `WORKSHOP-ENGINE {"port": …, "token": …}`, on stdout for the shell, then serves; everything else goes to stderr;
   - binds only 127.0.0.1;
   - keeps the token and Host checks from `app_ui/server.py`;
   - **accepts the web view's origin:**
@@ -344,6 +344,23 @@ This is built at the start of M1, before the scene, so the layout is designed fo
 3. **Name of the product:** "Workshop" or "Handoff".
 4. **New build tools** (dev only; users install nothing): Node and pnpm, Rust (both already on your machine), and `pyinstaller` in the dev dependency group of `pyproject.toml`. You add that line yourself, because agent lanes may not edit `pyproject.toml`. The engine adds no runtime packages.
 5. **Licensing:** whether to launch commercially (M9). The split between Free and Pro is now set: Free keeps the whole single-project loop.
+
+## M0 notes (Tue 2026-12-15)
+- **Built:**
+  - engine `serve` mode with the stream, the origin checks, shutdown and stdin watch (`tools/factory/app_ui/stream.py`, `server.py`);
+  - `desktop/` with Tauri 2, Preact, PixiJS v8, Airbnb ESLint, Vitest;
+  - the Rust supervisor and login-shell PATH;
+  - `.github/workflows/desktop.yml`.
+- **Checked on Linux (Wayland):**
+  - `pnpm tauri dev` opens, connects live and draws the room with WebGL;
+  - quitting the app stops the engine;
+  - tests: 149 Python, 15 Vitest and 8 Rust tests pass.
+- **Packaging spike, Linux:** handshake in 0.07 s with `--onedir` (38 MB) and 0.16 s with `--onefile` (13 MB). macOS, Windows and the Defender scan run in CI.
+- **Found:**
+  - Current Tauri needs Rust 1.92 or newer. Locally, run it with `mise exec rust@latest -- …`.
+  - The demo, bench and end-to-end copies of the repository took `desktop/node_modules` and `target/` with them, several GB each. All three now skip `BUILD_OUTPUT`.
+  - A bundled engine cannot run `--demo`, because the demo copies this repository. M6/M7 need a demo template shipped with the app.
+- **First JavaScript bundle:** about 128 KB gzipped (app 111 KB plus the WebGL renderer 16 KB), within the 450 KB budget.
 
 ## Verification
 - Each milestone has a demo on Linux:

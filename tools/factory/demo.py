@@ -25,12 +25,13 @@ from typing import Any
 
 import yaml
 
-from .config import ROOT, load_config
+from .config import BUILD_OUTPUT, ROOT, load_config
 from .engine import Dispatcher
 from .queues import YamlQueue
 
 COPY_IGNORE = shutil.ignore_patterns(
-    ".git", ".factory", "__pycache__", ".venv", "*_cache", "lanes.local.yaml", "tickets.yaml*"
+    ".git", ".factory", "__pycache__", ".venv", "*_cache", "lanes.local.yaml", "tickets.yaml*",
+    *BUILD_OUTPUT,
 )
 MAX_ROUNDS = 6  # each round runs every lane until it is idle; covering tests tickets need a 2nd
 ROUTING_SEED = 591  # fixed, so the demo routes the same way every time it is shown

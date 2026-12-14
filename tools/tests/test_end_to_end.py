@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from tools.factory.config import BUILD_OUTPUT  # noqa: E402
 from tools.factory.engine import Dispatcher  # noqa: E402
 from tools.factory.queues import YamlQueue  # noqa: E402
 
@@ -76,7 +77,7 @@ class TwoPeopleOneQueue(unittest.TestCase):
         self.remote = self.tmp / "remote.git"
         self.clone = self.tmp / "clone"
         git("init", "-q", "--bare", "-b", "main", str(self.remote), cwd=self.tmp)
-        shutil.copytree(ROOT, self.clone, ignore=shutil.ignore_patterns(".git", ".factory", "__pycache__", "lanes.local.yaml", ".venv", "*_cache"))
+        shutil.copytree(ROOT, self.clone, ignore=shutil.ignore_patterns(".git", ".factory", "__pycache__", "lanes.local.yaml", ".venv", "*_cache", *BUILD_OUTPUT))
         (self.clone / "tickets.yaml").write_text(TICKETS)
         (self.tmp / "fake_lane.py").write_text(FAKE_LANE)
         for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],

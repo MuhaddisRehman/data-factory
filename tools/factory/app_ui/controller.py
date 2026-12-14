@@ -46,6 +46,7 @@ class Controller:
         self.queue = make_queue(config)
         self.rng = rng
         self.log_lines: collections.deque[str] = collections.deque(maxlen=LOG_LINES_KEPT)
+        self.log_count = 0  # lines ever logged, so the event stream knows which ones are new
         self.dispatcher: Dispatcher | None = None
         self.thread: threading.Thread | None = None
         self.drafts: dict[str, dict[str, Any]] = {}
@@ -55,6 +56,7 @@ class Controller:
     # ------------------------------------------------------------------ log
     def log(self, line: str) -> None:
         self.log_lines.append(line)
+        self.log_count += 1
 
     def note(self, lane: str, message: str) -> None:
         """A line in the same format the Dispatcher writes."""
