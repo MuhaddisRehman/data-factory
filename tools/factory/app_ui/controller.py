@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import enabled_lanes, save_lane_enabled, stack_profile
-from ..engine import Dispatcher, docker_command, run_cmd
+from ..engine import Dispatcher, docker_command, run_cmd, session_count
 from ..model import ACTIVE, Ticket, blockers, lane_may_take, matches_limit
 from ..queues import YamlQueue, make_queue
 from ..routing import LaneRecord, expected_cost_per_success, lane_records
@@ -105,20 +105,23 @@ class Controller:
     # ------------------------------------------------------------------ views
     def lanes_view(self) -> list[dict[str, Any]]:
         tickets = self._tickets()
+        by_key = {t.key: t for t in tickets}
         worker = self.config.get("worker", "")
         now = time.monotonic()
         cooldowns = self.dispatcher.cooldown_until if self.dispatcher else {}
+        session_work = dict(self.dispatcher.session_work) if self.dispatcher else {}
         out = []
         for name, lane in (self.config.get("lanes") or {}).items():
-            current = next(
-                (
-                    t
-                    for t in tickets
-                    if t.status == ACTIVE and t.claimed_lane == name and t.claimed_by == worker
-                ),
-                None,
-            )
-            rest_seconds = max(0.0, cooldowns.get(name, 0.0) - now)
+            account = str(lane.get("account") or name)
+            count = session_count(lane)
+            active = [
+                t
+                for t in tickets
+                if t.status == ACTIVE and t.claimed_lane == name and t.claimed_by == worker
+            ]
+            sessions = self._sessions_view(name, count, active, session_work, by_key)
+            current = active[0] if active else None
+            rest_seconds = max(0.0, cooldowns.get(account, 0.0) - now)
             if not lane.get("enabled"):
                 state = "off"
             elif current:
@@ -137,9 +140,36 @@ class Controller:
                     "state": state,
                     "ticket": f"{current.key}: {current.summary}" if current else "",
                     "rest_seconds": round(rest_seconds),
+                    "account": account,
+                    "sessions": sessions,
                 }
             )
         return out
+
+    @staticmethod
+    def _sessions_view(
+        name: str,
+        count: int,
+        active: list[Ticket],
+        session_work: dict[str, str],
+        by_key: dict[str, Ticket],
+    ) -> list[dict[str, Any]]:
+        """One row per session: which ticket it works on, if any. Without a running dispatcher the
+        lane's claimed tickets fill its sessions in order."""
+        unplaced = [t for t in active if t.key not in session_work.values()]
+        rows = []
+        for slot in range(1, count + 1):
+            label = name if count == 1 else f"{name}#{slot}"
+            key = session_work.get(label)
+            ticket = by_key.get(key) if key else (unplaced.pop(0) if unplaced else None)
+            rows.append(
+                {
+                    "slot": slot,
+                    "label": label,
+                    "ticket": f"{ticket.key}: {ticket.summary}" if ticket else "",
+                }
+            )
+        return rows
 
     def _tickets(self) -> list[Ticket]:
         try:

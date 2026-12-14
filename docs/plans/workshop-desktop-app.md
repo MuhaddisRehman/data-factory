@@ -8,7 +8,7 @@ Tick the Progress list as each milestone finishes.
 ## Progress
 - [x] Web visual MVP (`tools/factory/app_ui/web/workshop/preview.*`)
 - [ ] M0 Foundations: built and checked on Linux (Tue 2026-12-15); waiting for the first CI run on macOS and Windows
-- [ ] M1a Sessions (multi-session engine)
+- [x] M1a Sessions (multi-session engine): Tue 2026-12-15; see "M1a notes"
 - [ ] M1b Scene
 - [ ] M2 Live output
 - [ ] M3 Review and merge
@@ -361,6 +361,29 @@ This is built at the start of M1, before the scene, so the layout is designed fo
   - The demo, bench and end-to-end copies of the repository took `desktop/node_modules` and `target/` with them, several GB each. All three now skip `BUILD_OUTPUT`.
   - A bundled engine cannot run `--demo`, because the demo copies this repository. M6/M7 need a demo template shipped with the app.
 - **First JavaScript bundle:** about 128 KB gzipped (app 111 KB plus the WebGL renderer 16 KB), within the 450 KB budget.
+
+## M1a notes (Tue 2026-12-15)
+- **Settings:**
+  - `sessions: N` per lane (1 to 8, default 1);
+  - `account:` per lane (default: the lane's name);
+  - `accounts: {name: {max_sessions: K}}`.
+- **Running sessions:**
+  - One thread per session; the log names a session `lane#2` only when its lane has more than one.
+  - A session reserves a ticket in-process before claiming it, so two sessions of one lane never take the same ticket, even on Jira, whose claim is not atomic.
+- **Usage limits:**
+  - A limit rests the whole account.
+  - Other sessions on that account stop at their next attempt: they save their unfinished work and put the ticket back.
+- **Routing:** counts free sessions, not free lanes.
+- **History:** runs record `session`.
+- **What the app sees:**
+  - the lanes view gives `account` and one row per session;
+  - the desktop draws a desk pod per lane, one numbered bean per session, and lists the sessions.
+- **Try it:** `data-factory serve --demo --sessions 2`.
+- **Not yet:**
+  - Stopping a running CLI the moment its account rests needs the process-group runner (M2). Until then, the other sessions stop at their next attempt instead of within 20 s.
+  - Removing a stale `index.lock`: M2.
+  - Chat sessions counting against `max_sessions`: M4.
+  - The Sessions stepper in the Staff room: M5.
 
 ## Verification
 - Each milestone has a demo on Linux:

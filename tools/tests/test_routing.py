@@ -186,7 +186,7 @@ class DispatcherRouting(unittest.TestCase):
 
     def test_a_busy_lane_is_passed_over(self):
         dispatcher = self.dispatcher()
-        dispatcher.busy_lanes.add("codex")
+        dispatcher.busy["codex"] = dispatcher.sessions["codex"]  # every codex session at work
         ticket = Ticket(key="T-1", summary="s")
         self.assertTrue(dispatcher._is_routed_here(ticket, "claude", [ticket]))
 

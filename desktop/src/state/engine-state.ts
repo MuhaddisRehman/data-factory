@@ -1,4 +1,11 @@
-import type { Lane, Ticket, EngineState, LaneStateName, StreamMessage } from "../api/types";
+import type {
+    Lane,
+    Ticket,
+    Session,
+    EngineState,
+    LaneStateName,
+    StreamMessage,
+} from "../api/types";
 
 export const FEED_LINES_KEPT = 200;
 
@@ -11,6 +18,8 @@ export const EMPTY_MODEL: WorkshopModel = { feed: [], state: null };
 
 interface RawLane {
     name: string;
+    account?: string;
+    sessions?: Session[];
     is_enabled: boolean;
     takes?: string[];
     state: LaneStateName;
@@ -26,8 +35,18 @@ interface RawState {
     log?: string[];
 }
 
+/** A lane's sessions; an engine without them reports one session doing the lane's ticket. */
+function toSessions(raw: RawLane): Session[] {
+    if (raw.sessions && raw.sessions.length > 0) {
+        return raw.sessions;
+    }
+    return [{ label: raw.name, slot: 1, ticket: raw.ticket ?? "" }];
+}
+
 function toLane(raw: RawLane): Lane {
     return {
+        account: raw.account ?? raw.name,
+        sessions: toSessions(raw),
         isEnabled: raw.is_enabled,
         name: raw.name,
         restSeconds: raw.rest_seconds ?? 0,

@@ -139,7 +139,8 @@ def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> N
     serve(Controller(demo_config(project), rng=random.Random(ROUTING_SEED)), port, should_open_browser)
 
 
-def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]) -> None:
+def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str],
+              sessions: int | None = None) -> None:
     """The desktop app's engine. Everything except the handshake line goes to stderr, so the
     desktop shell can read stdout without the demo's or the lanes' chatter in the way."""
     import random
@@ -158,6 +159,9 @@ def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]
         controller = Controller(config, rng=random.Random(ROUTING_SEED))
     else:
         controller = Controller(load_config(project.resolve()) if project else load_config())
+    if sessions:  # try several sessions per lane without editing lanes.local.yaml
+        for lane in (controller.config.get("lanes") or {}).values():
+            lane["sessions"] = sessions
     serve_headless(controller, port, tuple(origins), handshake_out=handshake_out)
 
 
@@ -188,6 +192,8 @@ def main() -> None:
     serve_parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
     serve_parser.add_argument("--allow-origin", action="append", default=[],
                               help="another page origin to accept, e.g. the dev server's")
+    serve_parser.add_argument("--sessions", type=int, default=None,
+                              help="run this many sessions of every lane (for trying it out)")
     gate = sub.add_parser("gate", add_help=False)
     gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -213,7 +219,7 @@ def main() -> None:
         run_condition(args.condition, is_dry_run=args.dry_run)
         return
     if args.command == "serve":
-        cmd_serve(args.project, args.demo, args.port, args.allow_origin)
+        cmd_serve(args.project, args.demo, args.port, args.allow_origin, args.sessions)
         return
     if args.command == "demo":
         if args.app:

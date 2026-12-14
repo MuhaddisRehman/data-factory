@@ -50,6 +50,23 @@ describe("applyMessage", () => {
         expect(next.feed.at(-1)).toBe(`line ${FEED_LINES_KEPT + 4}`);
     });
 
+    it("gives a lane without sessions one session doing its ticket", () => {
+        const lane = applyMessage(EMPTY_MODEL, message("state", STATE)).state?.lanes[0];
+        expect(lane?.account).toBe("claude");
+        expect(lane?.sessions).toEqual([{ label: "claude", slot: 1, ticket: "DEMO-1: x" }]);
+    });
+
+    it("keeps the engine's sessions", () => {
+        const sessions = [
+            { label: "claude#1", slot: 1, ticket: "DEMO-1: x" },
+            { label: "claude#2", slot: 2, ticket: "" },
+        ];
+        const withSessions = { ...STATE, lanes: [{ ...STATE.lanes[0], account: "max", sessions }] };
+        const lane = applyMessage(EMPTY_MODEL, message("state", withSessions)).state?.lanes[0];
+        expect(lane?.account).toBe("max");
+        expect(lane?.sessions).toEqual(sessions);
+    });
+
     it("ignores events it does not know", () => {
         expect(applyMessage(EMPTY_MODEL, message("chat", {}))).toBe(EMPTY_MODEL);
     });

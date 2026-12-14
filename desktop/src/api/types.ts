@@ -2,8 +2,17 @@
 
 export type LaneStateName = "drafting" | "off" | "resting" | "stopped" | "waiting" | "working";
 
+/** One running copy of a lane's CLI. */
+export interface Session {
+    slot: number;
+    label: string;
+    ticket: string;
+}
+
 export interface Lane {
     name: string;
+    account: string;
+    sessions: Session[];
     isEnabled: boolean;
     takes: string[];
     state: LaneStateName;

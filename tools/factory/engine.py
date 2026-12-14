@@ -1,5 +1,10 @@
-"""Runs each enabled lane in its own thread: claim a ticket, work in a git worktree,
-gate, retry once with the failure, then hand off (PR, built, or needs_human)."""
+"""Runs each enabled lane's sessions in their own threads: claim a ticket, work in a git worktree,
+gate, retry once with the failure, then hand off (PR, built, or needs_human).
+
+A lane may run several sessions at once (`sessions: N`, default 1): N copies of its CLI, each on
+its own ticket and worktree. Lanes that share one login name the same `account:` (default: the lane's
+own name). An account's usage limit rests every session on it, and `accounts: {name: {max_sessions:
+K}}` caps how many of them run at once across its lanes."""
 from __future__ import annotations
 
 import json
@@ -32,6 +37,7 @@ from .routing import choose_lane, describe, lane_records
 from .usage import Usage, lane_usage, limit_text
 
 LEARNED_ROUTING = "learned"  # `routing:` in factory.yaml; anything else = first free lane takes it
+MAX_SESSIONS = 8  # per lane; more would mostly burn a plan's limit faster
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
@@ -68,6 +74,30 @@ def docker_command(cmd: list[str], workdir: Path, lane: dict[str, Any], containe
     return args + [str(docker.get("image", "factory-lane"))] + cmd
 
 
+def session_count(lane: dict[str, Any]) -> int:
+    """A lane's `sessions:` setting, kept between 1 and MAX_SESSIONS."""
+    try:
+        wanted = int(lane.get("sessions", 1))
+    except (TypeError, ValueError):
+        wanted = 1
+    return max(1, min(MAX_SESSIONS, wanted))
+
+
+def account_limits(config: dict[str, Any], sessions: dict[str, int],
+                   account_of: dict[str, str]) -> dict[str, int]:
+    """How many sessions each account may run at once: its `max_sessions:`, or else every session
+    of its lanes."""
+    settings = config.get("accounts") or {}
+    limits: dict[str, int] = {}
+    for lane_name, account in account_of.items():
+        limits[account] = limits.get(account, 0) + sessions[lane_name]
+    for account in limits:
+        cap = (settings.get(account) or {}).get("max_sessions")
+        if isinstance(cap, int) and cap >= 1:
+            limits[account] = min(limits[account], cap)
+    return limits
+
+
 class Dispatcher:
     def __init__(self, config: dict[str, Any], queue: Any, log: Callable[[str], None] = print,
                  runner: Callable[..., tuple[int, str]] = run_cmd, claim_jitter: float | None = None,
@@ -81,20 +111,71 @@ class Dispatcher:
         self.runner = runner
         self._log = log
         self._log_lock = threading.Lock()
-        self.cooldown_until: dict[str, float] = {}
+        self.cooldown_until: dict[str, float] = {}  # account -> when it may work again
+        self.sessions = {name: session_count(lane) for name, lane in self.lanes.items()}
+        self.account_of = {name: str(lane.get("account") or name) for name, lane in self.lanes.items()}
+        self.account_limit = account_limits(config, self.sessions, self.account_of)
+        self.busy: dict[str, int] = {name: 0 for name in self.lanes}  # sessions at work per lane
+        self.account_busy: dict[str, int] = {account: 0 for account in self.account_limit}
+        self.session_work: dict[str, str] = {}  # session label -> ticket key it works on
+        self.reserved: set[str] = set()  # ticket keys a session here is claiming or working on
+        self.running_sessions: dict[str, int] = {}
         self.is_learned_routing = config.get("routing") == LEARNED_ROUTING
         self.rng = rng or random.Random()
         self.running_lanes = set(self.lanes)  # narrowed by run(only=...)
-        self.busy_lanes: set[str] = set()
         self.routes: dict[str, str] = {}  # ticket key -> lane it was routed to
         self._routing_lock = threading.Lock()
-        self.wake = {name: threading.Event() for name in self.lanes}  # set when a ticket is routed to a lane
+        # one event per session; set when a ticket is routed to its lane or a session frees up
+        self.wake = {name: [threading.Event() for _ in range(n)] for name, n in self.sessions.items()}
         self.stop = threading.Event()
         default_jitter = 2.0 if config.get("queue") == "jira" else 0.0
         self.claim_jitter = default_jitter if claim_jitter is None else claim_jitter
         self.remote = config.get("remote", "origin")
         self.main = config.get("main_branch", "main")
         self.has_remote = self._git(["remote", "get-url", self.remote], self.root)[0] == 0
+
+    # ------------------------------------------------------------------ sessions and accounts
+    def label(self, lane_name: str, slot: int) -> str:
+        """How a session is named in the log: the lane alone when it has one session."""
+        return lane_name if self.sessions.get(lane_name, 1) == 1 else f"{lane_name}#{slot}"
+
+    def rest_until(self, lane_name: str) -> float:
+        return self.cooldown_until.get(self.account_of.get(lane_name, lane_name), 0.0)
+
+    def is_resting(self, lane_name: str) -> bool:
+        return time.monotonic() < self.rest_until(lane_name)
+
+    def _has_free_session(self, lane_name: str) -> bool:
+        """Call with the routing lock held."""
+        account = self.account_of[lane_name]
+        return (self.busy[lane_name] < self.sessions[lane_name]
+                and self.account_busy[account] < self.account_limit[account])
+
+    @property
+    def busy_lanes(self) -> set[str]:
+        """Lanes with no free session (kept for callers that think in whole lanes)."""
+        with self._routing_lock:
+            return {name for name in self.lanes if not self._has_free_session(name)}
+
+    def _reserve(self, ticket: Ticket, lane_name: str, slot: int) -> bool:
+        with self._routing_lock:
+            if ticket.key in self.reserved or not self._has_free_session(lane_name):
+                return False
+            self.reserved.add(ticket.key)
+            self.busy[lane_name] += 1
+            self.account_busy[self.account_of[lane_name]] += 1
+            self.session_work[self.label(lane_name, slot)] = ticket.key
+            return True
+
+    def _unreserve(self, ticket: Ticket, lane_name: str, slot: int) -> None:
+        with self._routing_lock:
+            self.reserved.discard(ticket.key)
+            self.busy[lane_name] -= 1
+            self.account_busy[self.account_of[lane_name]] -= 1
+            self.session_work.pop(self.label(lane_name, slot), None)
+
+    def _rest_account(self, lane_name: str, minutes: float) -> None:
+        self.cooldown_until[self.account_of[lane_name]] = time.monotonic() + minutes * 60
 
     # ------------------------------------------------------------------ helpers
     def log(self, lane: str, message: str) -> None:
@@ -124,10 +205,11 @@ class Dispatcher:
             return None
 
     # ------------------------------------------------------------------ one lane, one step
-    def step(self, lane_name: str) -> str:
-        """One scheduling step for a lane. Returns what happened (used by tests and --once)."""
+    def step(self, lane_name: str, slot: int = 1) -> str:
+        """One scheduling step for one session of a lane. Returns what happened (used by tests and
+        --once)."""
         lane = self.lanes[lane_name]
-        if time.monotonic() < self.cooldown_until.get(lane_name, 0):
+        if self.is_resting(lane_name):
             return "cooling"
         cap = self.config.get("max_open_agent_prs")
         open_prs = self.open_agent_prs() if cap else None
@@ -135,9 +217,28 @@ class Dispatcher:
             return "pr-cap"
         tickets = self.queue.tickets()
         ready = ready_tickets(tickets, lane_name, lane)
-        ticket = next((t for t in ready if self._is_routed_here(t, lane_name, tickets)), None)
+        ticket = None
+        for candidate in ready:
+            if candidate.key in self.reserved:  # another session here has it
+                continue
+            if not self._is_routed_here(candidate, lane_name, tickets):
+                continue
+            if self._reserve(candidate, lane_name, slot):
+                ticket = candidate
+                break
+            with self._routing_lock:
+                if not self._has_free_session(lane_name):
+                    return "account-full"
         if ticket is None:
             return "routed-away" if ready else "idle"
+        try:
+            return self._claim_and_process(ticket, lane_name, lane, slot)
+        finally:
+            self._unreserve(ticket, lane_name, slot)
+            self._wake_all()  # a free session, and maybe newly ready tickets (a built impl unblocks its tests)
+
+    def _claim_and_process(self, ticket: Ticket, lane_name: str, lane: dict[str, Any], slot: int) -> str:
+        label = self.label(lane_name, slot)
         claimed = self.queue.claim(ticket, self.worker, lane_name)
         if claimed is None:
             return "claim-lost"
@@ -146,28 +247,26 @@ class Dispatcher:
         fresh = {t.key: t for t in self.queue.tickets()}
         mine = fresh.get(ticket.key)
         if mine is None or mine.claimed_by != self.worker or mine.claimed_lane != lane_name:
-            self.log(lane_name, f"{ticket.key} claimed by someone else first; leaving it")
+            self.log(label, f"{ticket.key} claimed by someone else first; leaving it")
             return "claim-lost"
         winner = lost_claim_race(mine, list(fresh.values()))
         if winner:
             self.queue.release(mine, "todo", note=f"Overlaps {winner.key}, claimed first; will retry later.")
-            self.log(lane_name, f"{ticket.key} overlaps {winner.key} (claimed first); released")
+            self.log(label, f"{ticket.key} overlaps {winner.key} (claimed first); released")
             return "claim-lost"
-        self.log(lane_name, f"claimed {ticket.key}: {ticket.summary}")
+        self.log(label, f"claimed {ticket.key}: {ticket.summary}")
         with self._routing_lock:
-            self.busy_lanes.add(lane_name)
             self.routes.pop(ticket.key, None)
         self._wake_all()  # tickets routed here earlier must be routed again among the free lanes
-        try:
-            return self.process(mine, lane_name, lane, list(fresh.values()))
-        finally:
-            with self._routing_lock:
-                self.busy_lanes.discard(lane_name)
-            self._wake_all()  # a free lane, and maybe newly ready tickets (a built impl unblocks its tests)
+        return self.process(mine, lane_name, lane, list(fresh.values()), slot)
+
+    def _wake_lane(self, lane_name: str) -> None:
+        for event in self.wake.get(lane_name, []):
+            event.set()
 
     def _wake_all(self) -> None:
-        for event in self.wake.values():
-            event.set()
+        for name in self.wake:
+            self._wake_lane(name)
 
     # ------------------------------------------------------------------ learned routing
     def _run_history(self) -> list[dict[str, Any]]:
@@ -178,8 +277,8 @@ class Dispatcher:
 
     def _is_routed_here(self, ticket: Ticket, lane_name: str, tickets: list[Ticket]) -> bool:
         """With learned routing, a ticket several free lanes could take goes to the one with the lowest
-        sampled cost per success (tools/factory/routing.py). Busy and resting lanes are left out, so a
-        ticket never waits for a lane that is not free. The choice is kept until the ticket is claimed
+        sampled cost per success (tools/factory/routing.py). Lanes with no free session and resting
+        accounts are left out, so a ticket never waits for a lane that is not free. The choice is kept until the ticket is claimed
         or the chosen lane stops being free."""
         if not self.is_learned_routing or ticket.lane:
             return True
@@ -188,8 +287,8 @@ class Dispatcher:
             candidates = sorted(
                 name for name, lane in self.lanes.items()
                 if name in self.running_lanes
-                and (name == lane_name or name not in self.busy_lanes)
-                and time.monotonic() >= self.cooldown_until.get(name, 0)
+                and (name == lane_name or self._has_free_session(name))
+                and not self.is_resting(name)
                 and lane_may_take(ticket, name, lane)
                 and not blockers(ticket, by_key, name))
             if len(candidates) <= 1:
@@ -199,13 +298,15 @@ class Dispatcher:
                 records = lane_records(self._run_history(), ticket.kind, ticket.difficulty)
                 chosen = choose_lane(candidates, records, self.rng).lane
                 self.routes[ticket.key] = chosen
-                self.wake[chosen].set()
+                self._wake_lane(chosen)
                 self.log(chosen, f"routed {ticket.key} ({ticket.kind}, {ticket.difficulty}) here: "
                                  f"{describe(candidates, records)}")
             return chosen == lane_name
 
     # ------------------------------------------------------------------ the work
-    def process(self, ticket: Ticket, lane_name: str, lane: dict[str, Any], tickets: list[Ticket]) -> str:
+    def process(self, ticket: Ticket, lane_name: str, lane: dict[str, Any], tickets: list[Ticket],
+                slot: int = 1) -> str:
+        label = self.label(lane_name, slot)
         by_key = {t.key: t for t in tickets}
         covered = by_key.get(ticket.covers) if ticket.covers else None
         base_branch = covered.branch if covered else self.main
@@ -226,11 +327,11 @@ class Dispatcher:
         code, out = self._git(["worktree", "add", "-B", branch, str(path), self._ref(start_branch)], self.root)
         if code != 0:
             self.queue.release(ticket, "todo", note=f"Could not create worktree: {out[-300:]}")
-            self.log(lane_name, f"{ticket.key} worktree failed: {out.strip()[-200:]}")
+            self.log(label, f"{ticket.key} worktree failed: {out.strip()[-200:]}")
             return "error"
 
         if resumed_from:
-            self.log(lane_name, f"{ticket.key} continues the unfinished work of {resumed_from}")
+            self.log(label, f"{ticket.key} continues the unfinished work of {resumed_from}")
         outcome, last_failure, attempts = "needs_human", "", 0
         resume_branch = ticket.resume_branch  # kept if this lane also stops before changing anything
         usage: Usage | None = None  # summed over attempts; an attempt without usage makes cost unknown
@@ -244,6 +345,13 @@ class Dispatcher:
         timeout = int(lane.get("timeout_minutes", 30)) * 60
 
         for attempts in range(1, max_attempts + 1):
+            if self.is_resting(lane_name):  # another session on this account hit the limit
+                outcome = "quota"
+                self.log(label, f"{ticket.key}: stopping, {self.account_of[lane_name]} is resting")
+                if self._save_unfinished(ticket, lane_name, branch, path):
+                    self.log(label, f"{ticket.key}: saved its unfinished work on {branch} for the next lane")
+                    resume_branch = branch
+                break
             task = path / ".factory" / "task.md"
             task.parent.mkdir(exist_ok=True)
             task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from), encoding="utf-8")
@@ -259,11 +367,14 @@ class Dispatcher:
             usage = attempt_usage if usage is None else usage + attempt_usage
             if matches_limit(limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []):
                 minutes = float(lane.get("cooldown_minutes", 60))
-                self.cooldown_until[lane_name] = time.monotonic() + minutes * 60
+                self._rest_account(lane_name, minutes)
                 outcome = "quota"
-                self.log(lane_name, f"hit its usage limit; cooling down {minutes:g} min")
+                account = self.account_of[lane_name]
+                rests = "cooling down" if account == lane_name else f"every session on {account} rests"
+                self.log(label, f"hit its usage limit; {rests} {minutes:g} min")
+                self._wake_all()  # sessions waiting on this account learn it is resting
                 if self._save_unfinished(ticket, lane_name, branch, path):
-                    self.log(lane_name, f"{ticket.key}: saved its unfinished work on {branch} for the next lane")
+                    self.log(label, f"{ticket.key}: saved its unfinished work on {branch} for the next lane")
                     resume_branch = branch
                 break
             for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
@@ -271,22 +382,24 @@ class Dispatcher:
             self._git(["add", "-A"], path)
             if self._git(["diff", "--cached", "--quiet"], path)[0] == 0:
                 last_failure = f"The lane made no file changes (exit {code}). Output tail:\n{out[-800:]}"
-                self.log(lane_name, f"{ticket.key} attempt {attempts}: no changes")
+                self.log(label, f"{ticket.key} attempt {attempts}: no changes")
                 continue
             self._git(["commit", "-q", "-m", self._commit_message(ticket, lane_name, ticket.summary)], path)
             gcode, gout = self.runner(gate_cmd, path, 900)
             if gcode == 0:
                 outcome = "passed"
-                self.log(lane_name, f"{ticket.key} attempt {attempts}: gates passed")
+                self.log(label, f"{ticket.key} attempt {attempts}: gates passed")
                 break
             last_failure = gout[-2000:]
             gate_failures += 1
             why = gate_failure_summary(gout)
-            self.log(lane_name, f"{ticket.key} attempt {attempts}: gates failed" + (f": {why}" if why else ""))
+            self.log(label, f"{ticket.key} attempt {attempts}: gates failed" + (f": {why}" if why else ""))
 
-        result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets, resume_branch)
+        result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets, resume_branch,
+                                label)
         self._git(["worktree", "remove", "--force", str(path)], self.root)
-        self._record({"at": now_iso(), "worker": self.worker, "lane": lane_name, "ticket": ticket.key,
+        self._record({"at": now_iso(), "worker": self.worker, "lane": lane_name, "session": slot,
+                      "ticket": ticket.key,
                       "kind": ticket.kind, "difficulty": ticket.difficulty, "attempts": attempts,
                       "outcome": result, "seconds": round(time.monotonic() - started),
                       "gate_failures": gate_failures, "resumed_from": resumed_from or None,
@@ -311,7 +424,9 @@ class Dispatcher:
         return True
 
     def _hand_off(self, ticket: Ticket, lane_name: str, branch: str, outcome: str, failure: str,
-                  covered: Ticket | None, tickets: list[Ticket], resume_branch: str = "") -> str:
+                  covered: Ticket | None, tickets: list[Ticket], resume_branch: str = "",
+                  label: str = "") -> str:
+        label = label or lane_name
         if outcome == "quota":
             note = f"{lane_name} hit its usage limit; back in the queue."
             if resume_branch:
@@ -321,19 +436,19 @@ class Dispatcher:
         if outcome != "passed":
             note = f"Gates still failing after retries on {lane_name}. Last output:\n{failure[-1500:]}"
             self.queue.release(ticket, "needs_human", note=note, branch=branch, resume_branch="")
-            self.log(lane_name, f"{ticket.key} -> needs_human")
+            self.log(label, f"{ticket.key} -> needs_human")
             return "needs_human"
         if self.has_remote:
             self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
         if ticket.kind == "impl" and covering_ticket(ticket, tickets):
             self.queue.release(ticket, "built", branch=branch, built_lane=lane_name, resume_branch="")
-            self.log(lane_name, f"{ticket.key} built; waiting for its tests ticket")
+            self.log(label, f"{ticket.key} built; waiting for its tests ticket")
             return "built"
         pr_note = self._open_pr(ticket, branch, covered)
         self.queue.release(ticket, "review", note=pr_note, branch=branch, resume_branch="")
         if covered:
             self.queue.release(covered, "review", note=f"Reviewed together with {ticket.key}: {pr_note}")
-        self.log(lane_name, f"{ticket.key} -> review ({pr_note})")
+        self.log(label, f"{ticket.key} -> review ({pr_note})")
         return "review"
 
     def _open_pr(self, ticket: Ticket, branch: str, covered: Ticket | None) -> str:
@@ -348,23 +463,26 @@ class Dispatcher:
         return out.strip().splitlines()[-1] if code == 0 and out.strip() else f"branch {branch} pushed; PR failed"
 
     # ------------------------------------------------------------------ loops
-    def lane_loop(self, lane_name: str, once: bool) -> None:
+    def lane_loop(self, lane_name: str, once: bool, slot: int = 1) -> None:
         poll = int(self.config.get("poll_seconds", 60))
-        wake = self.wake[lane_name]
+        wake = self.wake[lane_name][slot - 1]
         while not self.stop.is_set():
             wake.clear()
             try:
-                result = self.step(lane_name)
+                result = self.step(lane_name, slot)
             except Exception as exc:  # one broken step must not kill the lane
-                self.log(lane_name, f"error: {exc}")
+                self.log(self.label(lane_name, slot), f"error: {exc}")
                 result = "error"
-            if once and result in ("idle", "pr-cap", "cooling", "error"):
-                # leaving: tickets routed to this lane must be routed again among the lanes still running
+            if once and result in ("idle", "pr-cap", "cooling", "error", "account-full"):
+                # leaving: once the lane's last session leaves, tickets routed to it must be routed
+                # again among the lanes still running
                 with self._routing_lock:
-                    self.running_lanes.discard(lane_name)
+                    self.running_sessions[lane_name] = self.running_sessions.get(lane_name, 1) - 1
+                    if self.running_sessions[lane_name] <= 0:
+                        self.running_lanes.discard(lane_name)
                 self._wake_all()
                 return
-            if result in ("idle", "pr-cap", "cooling", "error", "routed-away"):
+            if result in ("idle", "pr-cap", "cooling", "error", "routed-away", "account-full"):
                 # a ticket routed here, or a lane leaving, ends the wait early
                 wake.wait(poll)
 
@@ -373,7 +491,10 @@ class Dispatcher:
         self.running_lanes = set(names)
         if not names:
             raise SystemExit("No lanes enabled. Enable lanes in lanes.local.yaml (python tools/doctor.py).")
-        threads = [threading.Thread(target=self.lane_loop, args=(n, once), name=n, daemon=True) for n in names]
+        self.running_sessions = {name: self.sessions[name] for name in names}
+        threads = [threading.Thread(target=self.lane_loop, args=(name, once, slot),
+                                    name=self.label(name, slot), daemon=True)
+                   for name in names for slot in range(1, self.sessions[name] + 1)]
         for t in threads:
             t.start()
         try:
