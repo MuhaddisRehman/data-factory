@@ -8,10 +8,16 @@ const LANE_COLOURS: Record<string, number> = {
 
 const FALLBACK_COLOURS = [0x9be3b5, 0xf4b6d2, 0xb8d8a8, 0xf2c38b];
 
+/** The known tool in a lane's name ("sim-claude" and "claude-2" are claude), if any. */
+function knownTool(name: string): string | undefined {
+    return Object.keys(LANE_COLOURS).find(tool => name.split(/[^a-z]+/).includes(tool));
+}
+
 /** A lane's body colour; unknown lanes get a stable colour from their name. */
 export function laneColour(name: string): number {
-    if (LANE_COLOURS[name] !== undefined) {
-        return LANE_COLOURS[name];
+    const tool = knownTool(name);
+    if (tool) {
+        return LANE_COLOURS[tool];
     }
     let hash = 0;
     for (const character of name) {

@@ -20,6 +20,7 @@ describe("FrameBudget", () => {
 describe("laneColour", () => {
     it("uses the preview's colour for known lanes and a stable one for others", () => {
         expect(laneColour("claude")).toBe(0xf6a98a);
+        expect(laneColour("sim-codex")).toBe(laneColour("codex"));
         expect(laneColour("my-local-model")).toBe(laneColour("my-local-model"));
     });
 });

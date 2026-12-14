@@ -19,7 +19,9 @@ const LOW_POWER_RESOLUTION = 0.5;
 function drawRoom(): Container {
     const room = new Container();
     room.addChild(new Graphics().rect(0, 0, STAGE_WIDTH, FLOOR_Y).fill(0xf3e3cf));
-    room.addChild(new Graphics().rect(0, FLOOR_Y, STAGE_WIDTH, STAGE_HEIGHT).fill(0xd9b98f));
+    room.addChild(
+        new Graphics().rect(0, FLOOR_Y, STAGE_WIDTH, STAGE_HEIGHT - FLOOR_Y).fill(0xd9b98f)
+    );
     room.addChild(new Graphics().roundRect(80, 120, 420, 300, 18).fill(0xfffaf0));
     room.addChild(new Graphics().roundRect(1180, 110, 240, 170, 14).fill(0xbfe3f7));
     return room;
@@ -43,7 +45,6 @@ class LaneDesk {
             .fill(0x8c6440)
             .roundRect(78, 28, 18, 120, 6)
             .fill(0x8c6440);
-        this.screen.roundRect(-50, -70, 100, 64, 8).fill(0x3b3b4f);
         this.label = new Text({
             style: {
                 fill: 0x4a3b2f,
@@ -62,10 +63,11 @@ class LaneDesk {
     update(lane: Lane): void {
         this.lane = lane;
         const colour = lane.isEnabled ? laneColour(lane.name) : 0xc9c2b8;
-        this.bean.clear().ellipse(0, -60, 62, 76).fill(colour);
-        this.bean.circle(-20, -80, 7).circle(20, -80, 7).fill(0x2b2b2b);
+        // The bean sits behind the desk with its face above the laptop.
+        this.bean.clear().ellipse(0, -110, 62, 76).fill(colour);
+        this.bean.circle(-20, -138, 7).circle(20, -138, 7).fill(0x2b2b2b);
         const screenColour = lane.state === "working" ? 0x9fe7b0 : 0x3b3b4f;
-        this.screen.clear().roundRect(-50, -70, 100, 64, 8).fill(screenColour);
+        this.screen.clear().roundRect(-50, -60, 100, 56, 8).fill(screenColour);
         this.view.alpha = lane.isEnabled ? 1 : 0.55;
     }
 
@@ -104,7 +106,9 @@ export class WorkshopScene {
             resizeTo: host,
         });
         host.appendChild(this.app.canvas);
-        this.app.stage.addChild(drawRoom(), this.lanesLayer, this.darkness);
+        const roomMask = new Graphics().rect(0, 0, STAGE_WIDTH, STAGE_HEIGHT).fill(0xffffff);
+        this.app.stage.addChild(drawRoom(), this.lanesLayer, this.darkness, roomMask);
+        this.app.stage.mask = roomMask;
         this.darkness.rect(0, 0, STAGE_WIDTH, STAGE_HEIGHT).fill(0x0b0b1a);
         this.darkness.alpha = CLOSED_DARKNESS;
         this.app.ticker.add(ticker => this.tick(ticker.deltaMS));
