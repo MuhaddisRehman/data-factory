@@ -2,7 +2,7 @@
 
 A watcher thread compares the controller's state with what it last sent and publishes:
 - `state`: the whole state (without the log) whenever it changes;
-- `event`: one new log line.
+- `event`: one new log line, with the same line parsed by `events.parse_event`.
 
 Every subscriber has its own queue. A new subscriber first gets the current state, then the log
 lines it missed if it says where it stopped (the SSE `Last-Event-ID` header). `close()` sends every
@@ -17,6 +17,8 @@ import queue
 import threading
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from .events import parse_event
 
 WATCH_INTERVAL_SECONDS = 0.25
 REPLAY_EVENTS_KEPT = 400
@@ -107,7 +109,7 @@ class EventHub:
             return
         new_count = min(total - self.log_seen, len(log_lines))
         for line in log_lines[len(log_lines) - new_count :] if new_count > 0 else []:
-            self.publish("event", {"line": line})
+            self.publish("event", {"line": line, "parsed": parse_event(line)})
         self.log_seen = total
 
     def _watch(self) -> None:

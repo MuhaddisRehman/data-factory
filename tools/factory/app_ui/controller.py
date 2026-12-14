@@ -110,6 +110,7 @@ class Controller:
         now = time.monotonic()
         cooldowns = self.dispatcher.cooldown_until if self.dispatcher else {}
         session_work = dict(self.dispatcher.session_work) if self.dispatcher else {}
+        phases = dict(self.dispatcher.session_phase) if self.dispatcher else {}
         out = []
         for name, lane in (self.config.get("lanes") or {}).items():
             account = str(lane.get("account") or name)
@@ -119,7 +120,7 @@ class Controller:
                 for t in tickets
                 if t.status == ACTIVE and t.claimed_lane == name and t.claimed_by == worker
             ]
-            sessions = self._sessions_view(name, count, active, session_work, by_key)
+            sessions = self._sessions_view(name, count, active, session_work, by_key, phases, now)
             current = active[0] if active else None
             rest_seconds = max(0.0, cooldowns.get(account, 0.0) - now)
             if not lane.get("enabled"):
@@ -153,20 +154,27 @@ class Controller:
         active: list[Ticket],
         session_work: dict[str, str],
         by_key: dict[str, Ticket],
+        phases: dict[str, dict[str, Any]] | None = None,
+        now: float = 0.0,
     ) -> list[dict[str, Any]]:
-        """One row per session: which ticket it works on, if any. Without a running dispatcher the
-        lane's claimed tickets fill its sessions in order."""
+        """One row per session: which ticket it works on, if any, and what it is doing with it
+        (phase, attempt, seconds at work). Without a running dispatcher the lane's claimed tickets
+        fill its sessions in order."""
         unplaced = [t for t in active if t.key not in session_work.values()]
         rows = []
         for slot in range(1, count + 1):
             label = name if count == 1 else f"{name}#{slot}"
             key = session_work.get(label)
             ticket = by_key.get(key) if key else (unplaced.pop(0) if unplaced else None)
+            phase = (phases or {}).get(label, {}) if ticket else {}
             rows.append(
                 {
                     "slot": slot,
                     "label": label,
                     "ticket": f"{ticket.key}: {ticket.summary}" if ticket else "",
+                    "phase": phase.get("phase", "starting" if ticket else ""),
+                    "attempt": phase.get("attempt", 0),
+                    "working_seconds": round(now - phase["since"]) if "since" in phase else 0,
                 }
             )
         return rows
@@ -252,6 +260,7 @@ class Controller:
             "board": self.board(),
             "log": list(self.log_lines),
             "templates": [template["name"] for template in TEMPLATES],
+            "max_attempts": int(self.config.get("max_attempts", 2)),
         }
 
     # ------------------------------------------------------------------ tickets

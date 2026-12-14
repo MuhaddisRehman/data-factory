@@ -4,13 +4,21 @@ const FEED_LINES_SHOWN = 40;
 
 /** The latest engine log lines, newest first. */
 export function Feed() {
-    const lines = model.value.feed.slice(-FEED_LINES_SHOWN).reverse();
+    const entries = model.value.feed.slice(-FEED_LINES_SHOWN).reverse();
     return (
-        <ol className="feed" aria-label="What happened">
-            {lines.map((line, index) => (
-                // eslint-disable-next-line react/no-array-index-key -- log lines repeat; order is stable
-                <li key={`${index}-${line}`}>{line}</li>
-            ))}
-        </ol>
+        <section aria-label="What happened">
+            <h2 className="side-title">Storybook</h2>
+            <ol className="feed">
+                {entries.map((entry, index) => (
+                    <li
+                        // eslint-disable-next-line react/no-array-index-key -- lines repeat; order is stable
+                        key={`${index}-${entry.line}`}
+                        className={`feed-${entry.event?.kind ?? "note"}`}
+                    >
+                        {entry.line}
+                    </li>
+                ))}
+            </ol>
+        </section>
     );
 }

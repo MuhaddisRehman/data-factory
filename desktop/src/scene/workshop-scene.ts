@@ -1,158 +1,54 @@
 import "pixi.js/unsafe-eval"; // lets Pixi run under the app's CSP, which has no 'unsafe-eval'
-import { Text, Graphics, Container, Application } from "pixi.js";
+import { Graphics, Container, Application } from "pixi.js";
 
-import type { Lane, Session, EngineState } from "../api/types";
+import type { EngineEvent, EngineState } from "../api/types";
 
-import { laneColour } from "./lane-looks";
+import { Room } from "./room";
+import { Agent } from "./agent";
 import { FrameBudget } from "./frame-budget";
+import { beatForEvent } from "./choreography";
+import { Thread, Particles } from "./effects";
+import { seatLayout, STAGE_WIDTH, STAGE_HEIGHT } from "./layout";
 
-const STAGE_WIDTH = 1600;
-const STAGE_HEIGHT = 1000;
-const FLOOR_Y = 560;
-const DESK_Y = 640;
-const SEAT_WIDTH = 240; // one desk per session
-const POD_GAP = 70; // between lanes
-const PODS_LEFT = 120;
-const PODS_RIGHT_MARGIN = 80;
-const CLOSED_DARKNESS = 0.55;
 const LOW_POWER_FPS = 30;
 const LOW_POWER_RESOLUTION = 0.5;
-const LABEL_STYLE = {
-    fill: 0x4a3b2f,
-    fontFamily: "system-ui, sans-serif",
-    fontSize: 26,
-    fontWeight: "600",
-} as const;
-const BADGE_STYLE = { ...LABEL_STYLE, fill: 0xffffff, fontSize: 20 } as const;
+const MAX_FRAME_SECONDS = 0.1; // a long pause (a hidden window) is not one giant step
 
-function drawRoom(): Container {
-    const room = new Container();
-    room.addChild(new Graphics().rect(0, 0, STAGE_WIDTH, FLOOR_Y).fill(0xf3e3cf));
-    room.addChild(
-        new Graphics().rect(0, FLOOR_Y, STAGE_WIDTH, STAGE_HEIGHT - FLOOR_Y).fill(0xd9b98f)
-    );
-    room.addChild(new Graphics().roundRect(80, 120, 420, 300, 18).fill(0xfffaf0));
-    room.addChild(new Graphics().roundRect(1180, 110, 240, 170, 14).fill(0xbfe3f7));
-    return room;
-}
-
-type SeatState = "off" | "resting" | "waiting" | "working";
-
-function seatState(lane: Lane, session: Session): SeatState {
-    if (!lane.isEnabled) {
-        return "off";
-    }
-    if (session.ticket) {
-        return "working";
-    }
-    return lane.state === "resting" ? "resting" : "waiting";
-}
-
-/** One session: a bean at its own desk, with a number badge when its lane has several. */
-class SessionSeat {
-    readonly view = new Container();
-
-    private readonly bean = new Graphics();
-
-    private readonly screen = new Graphics();
-
-    private readonly badge = new Container();
-
-    private readonly badgeText = new Text({ style: BADGE_STYLE, text: "" });
-
-    private phase = Math.random() * Math.PI * 2;
-
-    private state: SeatState = "waiting";
-
-    constructor() {
-        const desk = new Graphics().roundRect(-110, 0, 220, 28, 8).fill(0xa87b54);
-        desk.roundRect(-96, 28, 18, 120, 6)
-            .fill(0x8c6440)
-            .roundRect(78, 28, 18, 120, 6)
-            .fill(0x8c6440);
-        this.badgeText.anchor.set(0.5);
-        this.badge.addChild(new Graphics().circle(0, 0, 17).fill(0x4a3b2f), this.badgeText);
-        this.badge.position.set(52, -172);
-        this.view.addChild(this.bean, desk, this.screen, this.badge);
-    }
-
-    update(lane: Lane, session: Session): void {
-        this.state = seatState(lane, session);
-        const colour = this.state === "off" ? 0xc9c2b8 : laneColour(lane.name);
-        // The bean sits behind the desk with its face above the laptop.
-        this.bean.clear().ellipse(0, -110, 62, 76).fill(colour);
-        this.bean.circle(-20, -138, 7).circle(20, -138, 7).fill(0x2b2b2b);
-        const screenColour = this.state === "working" ? 0x9fe7b0 : 0x3b3b4f;
-        this.screen.clear().roundRect(-50, -60, 100, 56, 8).fill(screenColour);
-        this.badge.visible = lane.sessions.length > 1;
-        this.badgeText.text = String(session.slot);
-        this.view.alpha = this.state === "off" ? 0.55 : 1;
-    }
-
-    tick(deltaSeconds: number): void {
-        const speed = this.state === "working" ? 6 : 1.6;
-        this.phase += deltaSeconds * speed;
-        const bounce = this.state === "resting" ? 0 : Math.sin(this.phase) * 3;
-        this.bean.y = this.state === "working" ? -10 + bounce : bounce;
-        this.bean.scale.y = this.state === "resting" ? 0.92 : 1;
-    }
-}
-
-/** A lane's desk pod: one seat per session, the lane's name underneath. */
-class LanePod {
-    readonly view = new Container();
-
-    private readonly seats: SessionSeat[] = [];
-
-    private readonly label = new Text({ style: LABEL_STYLE, text: "" });
-
-    constructor() {
-        this.label.anchor.set(0.5, 0);
-        this.view.addChild(this.label);
-    }
-
-    get width(): number {
-        return Math.max(1, this.seats.length) * SEAT_WIDTH;
-    }
-
-    update(lane: Lane): void {
-        while (this.seats.length < lane.sessions.length) {
-            const seat = new SessionSeat();
-            this.seats.push(seat);
-            this.view.addChild(seat.view);
-        }
-        while (this.seats.length > lane.sessions.length) {
-            this.seats.pop()?.view.destroy({ children: true });
-        }
-        lane.sessions.forEach((session, index) => {
-            this.seats[index].update(lane, session);
-            this.seats[index].view.x = SEAT_WIDTH / 2 + index * SEAT_WIDTH;
-        });
-        this.label.text = lane.name;
-        this.label.position.set(this.width / 2, 160);
-    }
-
-    tick(deltaSeconds: number): void {
-        for (const seat of this.seats) {
-            seat.tick(deltaSeconds);
-        }
-    }
+interface KnownTicket {
+    summary: string;
+    kind: string;
 }
 
 /**
- * The PixiJS workshop. For now it draws the room and a desk pod per lane, one bean per session,
- * on live data; M1b ports the full preview.
+ * The PixiJS workshop on live engine data: the room, one agent per session, and the effects.
+ * State updates say where everyone should be; events give the little story of how they got there.
  */
 export class WorkshopScene {
     private readonly app = new Application();
 
-    private readonly pods = new Map<string, LanePod>();
+    private readonly room = new Room();
 
-    private readonly lanesLayer = new Container();
+    private readonly agents = new Map<string, Agent>();
 
-    private readonly darkness = new Graphics();
+    private readonly floor = new Container();
+
+    private readonly overlay = new Container();
+
+    private readonly particles = new Particles();
+
+    private readonly thread = new Thread();
 
     private readonly budget = new FrameBudget();
+
+    private readonly known = new Map<string, KnownTicket>();
+
+    private threadEnds: { from: Agent; to: Agent } | null = null;
+
+    private state: EngineState | null = null;
+
+    private keptNotes = "";
+
+    private readonly reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     isLowPower = false;
 
@@ -165,11 +61,12 @@ export class WorkshopScene {
             resizeTo: host,
         });
         host.appendChild(this.app.canvas);
+        this.floor.sortableChildren = true;
         const roomMask = new Graphics().rect(0, 0, STAGE_WIDTH, STAGE_HEIGHT).fill(0xffffff);
-        this.app.stage.addChild(drawRoom(), this.lanesLayer, this.darkness, roomMask);
+        this.overlay.addChild(this.particles.view, this.thread.view);
+        this.app.stage.addChild(this.room.back, this.floor, this.room.lights, this.overlay);
+        this.app.stage.addChild(roomMask);
         this.app.stage.mask = roomMask;
-        this.darkness.rect(0, 0, STAGE_WIDTH, STAGE_HEIGHT).fill(0x0b0b1a);
-        this.darkness.alpha = CLOSED_DARKNESS;
         this.app.ticker.add(ticker => this.tick(ticker.deltaMS));
         this.app.renderer.on("resize", () => this.fit());
         this.fit();
@@ -177,38 +74,96 @@ export class WorkshopScene {
     }
 
     show(state: EngineState): void {
+        this.state = state;
+        for (const ticket of state.board) {
+            this.known.set(ticket.key, { kind: ticket.kind, summary: ticket.summary });
+        }
+        const now = performance.now();
         const seen = new Set<string>();
-        let x = PODS_LEFT;
-        for (const lane of state.lanes) {
-            seen.add(lane.name);
-            let pod = this.pods.get(lane.name);
-            if (!pod) {
-                pod = new LanePod();
-                this.pods.set(lane.name, pod);
-                this.lanesLayer.addChild(pod.view);
+        const sessions = state.lanes.flatMap(lane =>
+            lane.sessions.map(session => ({ lane, session }))
+        );
+        const { scale, seats } = seatLayout(sessions.length);
+        sessions.forEach(({ lane, session }, index) => {
+            seen.add(session.label);
+            let agent = this.agents.get(session.label);
+            const isNew = !agent;
+            if (!agent) {
+                agent = new Agent(lane, session, this.hooks, now);
+                this.agents.set(session.label, agent);
+                this.floor.addChild(agent.view, agent.desk.view);
+                this.overlay.addChild(agent.bubble.view);
+                agent.view.eventMode = "static";
+                agent.view.cursor = "pointer";
+                const clicked = agent;
+                agent.view.on("pointertap", () => clicked.say(clicked.describe()));
             }
-            pod.update(lane);
-            pod.view.position.set(x, DESK_Y);
-            x += pod.width + POD_GAP;
-        }
-        for (const [name, pod] of this.pods) {
-            if (!seen.has(name)) {
-                pod.view.destroy({ children: true });
-                this.pods.delete(name);
+            agent.seat(seats[index], scale, index, isNew);
+            agent.update(lane, session, state, now);
+        });
+        for (const [label, agent] of this.agents) {
+            if (!seen.has(label)) {
+                agent.view.destroy({ children: true });
+                agent.desk.view.destroy({ children: true });
+                agent.bubble.view.destroy({ children: true });
+                this.agents.delete(label);
             }
         }
-        // Many sessions: shrink the row of desks so it still fits the room.
-        const rowWidth = x - POD_GAP - PODS_LEFT;
-        const room = STAGE_WIDTH - PODS_LEFT - PODS_RIGHT_MARGIN;
-        const scale = rowWidth > room ? room / rowWidth : 1;
-        this.lanesLayer.scale.set(scale);
-        this.lanesLayer.position.set(PODS_LEFT * (1 - scale), DESK_Y * (1 - scale));
-        this.darkness.alpha = state.isRunning ? 0 : CLOSED_DARKNESS;
+        this.room.setLamps(seats, scale);
+        this.room.show(state);
+        this.keptNotes = "";
+    }
+
+    /** One engine event: the agent it is about acts it out. */
+    receive(event: EngineEvent): void {
+        const now = performance.now();
+        if (event.kind === "shop_open") {
+            for (const each of this.agents.values()) {
+                each.say("Good morning! ☀️");
+            }
+        }
+        const agent = this.agentFor(event.lane, event.slot);
+        if (!agent) {
+            return;
+        }
+        const beat = beatForEvent(event);
+        if (beat) {
+            agent.push(beat, now);
+        }
+        if (event.kind === "resumed" && event.source) {
+            const from = this.agentFor(event.source, 1);
+            agent.say(`Picking up ${event.source}'s work! 🤝`, "warn");
+            if (from && from !== agent) {
+                this.threadEnds = { from, to: agent };
+                this.thread.start(`🤝 ${event.source} → ${event.lane} · ${event.ticket ?? ""}`);
+            }
+        }
     }
 
     destroy(): void {
         document.removeEventListener("visibilitychange", this.onVisibility);
         this.app.destroy(true, { children: true });
+    }
+
+    private readonly hooks = {
+        burst: (at: { x: number; y: number }) => {
+            if (!this.reducedMotion.matches && !this.isLowPower) {
+                this.particles.burst(at);
+            }
+        },
+        ringBell: () => this.room.ringBell(),
+        room: this.room,
+        ticketInfo: (key: string) => this.known.get(key) ?? { kind: "impl", summary: "" },
+    };
+
+    private agentFor(lane: string, slot: number): Agent | undefined {
+        for (const agent of this.agents.values()) {
+            const [name, number] = agent.label.split("#");
+            if (name === lane && Number(number ?? 1) === slot) {
+                return agent;
+            }
+        }
+        return undefined;
     }
 
     private readonly onVisibility = (): void => {
@@ -219,17 +174,31 @@ export class WorkshopScene {
         }
     };
 
-    private readonly reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
     private tick(deltaMilliseconds: number): void {
         if (!this.isLowPower && this.budget.add(deltaMilliseconds)) {
             this.enterLowPower();
         }
-        if (this.reducedMotion.matches) {
-            return;
+        const now = performance.now();
+        const seconds = Math.min(MAX_FRAME_SECONDS, deltaMilliseconds / 1000);
+        const isStill = this.reducedMotion.matches;
+        for (const agent of this.agents.values()) {
+            agent.tick(now, seconds, isStill);
         }
-        for (const pod of this.pods.values()) {
-            pod.tick(deltaMilliseconds / 1000);
+        this.keepFetchedNotes();
+        this.room.tick(seconds, isStill);
+        this.particles.tick(seconds);
+        if (this.threadEnds) {
+            this.thread.tick(seconds, this.threadEnds.from.head, this.threadEnds.to.head);
+        }
+    }
+
+    /** A note stays on the board until the agent fetching it arrives, though the state moved on. */
+    private keepFetchedNotes(): void {
+        const fetching = [...this.agents.values()].map(agent => agent.fetching).filter(Boolean);
+        const signature = fetching.join(",");
+        if (signature !== this.keptNotes && this.state) {
+            this.keptNotes = signature;
+            this.room.showBoard(this.state.board, fetching, this.known);
         }
     }
 

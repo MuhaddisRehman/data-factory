@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from tools.factory.app_ui.controller import Controller  # noqa: E402
+from tools.factory.app_ui.events import parse_event  # noqa: E402
 from tools.factory.engine import (  # noqa: E402
     MAX_SESSIONS,
     Dispatcher,
@@ -149,6 +150,23 @@ class Sessions(unittest.TestCase):
         self.assertEqual(result, "quota")
         self.assertEqual(self.queue.tickets()[0].status, "todo")  # back in the queue
 
+    def test_a_session_says_when_it_codes_and_runs_the_gates(self):
+        lines: list[str] = []
+        dispatcher = self.dispatcher({"claude": lane(sessions=2)}, worktrees_dir="worktrees")
+        dispatcher._log = lines.append
+        (self.root / "worktrees" / "T-1-claude").mkdir(parents=True)  # git is faked here
+
+        def runner(command, *args, **kwargs):
+            return (1, "") if "--quiet" in command else (0, "")  # the lane changed a file
+
+        dispatcher.runner = runner
+        ticket = self.queue.claim(self.queue.tickets()[0], "me", "claude")
+        dispatcher.process(ticket, "claude", dispatcher.config["lanes"]["claude"], [], slot=2)
+        kinds = [parse_event(line)["kind"] for line in lines]
+        self.assertEqual(kinds[:3], ["coding", "gates", "passed"])
+        self.assertEqual(parse_event(lines[0])["who"], "claude#2")
+        self.assertEqual(dispatcher.session_phase["claude#2"]["phase"], "gates")
+
     def test_run_once_starts_every_session(self):
         dispatcher = self.dispatcher({"claude": lane(sessions=3)})
         seen: set[str] = set()
@@ -176,10 +194,32 @@ class LanesView(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                {"slot": 1, "label": "claude#1", "ticket": "T-1: one"},
-                {"slot": 2, "label": "claude#2", "ticket": ""},
+                {
+                    "slot": 1,
+                    "label": "claude#1",
+                    "ticket": "T-1: one",
+                    "phase": "starting",
+                    "attempt": 0,
+                    "working_seconds": 0,
+                },
+                {
+                    "slot": 2,
+                    "label": "claude#2",
+                    "ticket": "",
+                    "phase": "",
+                    "attempt": 0,
+                    "working_seconds": 0,
+                },
             ],
         )
+
+    def test_a_working_session_shows_its_phase_attempt_and_time(self):
+        tickets = {"T-1": Ticket(key="T-1", summary="one")}
+        phases = {"claude": {"phase": "gates", "attempt": 2, "since": 100.0}}
+        row = Controller._sessions_view(
+            "claude", 1, [], {"claude": "T-1"}, tickets, phases, now=130.4
+        )[0]
+        self.assertEqual((row["phase"], row["attempt"], row["working_seconds"]), ("gates", 2, 30))
 
     def test_a_running_session_keeps_its_own_ticket(self):
         tickets = {key: Ticket(key=key, summary=key.lower()) for key in ("T-1", "T-2")}

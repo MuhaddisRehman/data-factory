@@ -5,6 +5,7 @@ import type { EngineStatus } from "./api/engine-connection";
 import { Feed } from "./panels/feed";
 import { ShopBar } from "./panels/shop-bar";
 import { LaneList } from "./panels/lane-list";
+import { NeedsYou } from "./panels/needs-you";
 import { SceneHost } from "./panels/scene-host";
 import { EventStream } from "./api/event-stream";
 import { receive, engineStatus, streamStatus } from "./state/store";
@@ -59,7 +60,8 @@ export function App() {
             <ShopBar address={status.address} />
             <SceneHost />
             <aside className="side">
-                <LaneList />
+                <LaneList address={status.address} />
+                <NeedsYou address={status.address} />
                 <Feed />
             </aside>
         </main>

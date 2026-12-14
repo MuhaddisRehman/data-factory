@@ -140,9 +140,10 @@ def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> N
 
 
 def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str],
-              sessions: int | None = None) -> None:
+              sessions: int | None = None, pace: float | None = None) -> None:
     """The desktop app's engine. Everything except the handshake line goes to stderr, so the
     desktop shell can read stdout without the demo's or the lanes' chatter in the way."""
+    import os
     import random
     import sys
     import tempfile
@@ -154,6 +155,8 @@ def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]
     handshake_out = sys.stdout
     sys.stdout = sys.stderr  # for the rest of this process
     if is_demo:
+        if pace:  # the simulated agents think this long per attempt, so the scene can be watched
+            os.environ["DF_SIM_THINKING_SECONDS"] = str(pace)
         parent = Path(tempfile.mkdtemp(prefix="workshop-demo-"))
         config = demo_config(make_workspace(parent))
         controller = Controller(config, rng=random.Random(ROUTING_SEED))
@@ -194,6 +197,8 @@ def main() -> None:
                               help="another page origin to accept, e.g. the dev server's")
     serve_parser.add_argument("--sessions", type=int, default=None,
                               help="run this many sessions of every lane (for trying it out)")
+    serve_parser.add_argument("--pace", type=float, default=None,
+                              help="with --demo: seconds each simulated attempt takes (default 1)")
     gate = sub.add_parser("gate", add_help=False)
     gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -219,7 +224,7 @@ def main() -> None:
         run_condition(args.condition, is_dry_run=args.dry_run)
         return
     if args.command == "serve":
-        cmd_serve(args.project, args.demo, args.port, args.allow_origin, args.sessions)
+        cmd_serve(args.project, args.demo, args.port, args.allow_origin, args.sessions, args.pace)
         return
     if args.command == "demo":
         if args.app:

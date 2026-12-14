@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect } from "preact/hooks";
 
-import { model } from "../state/store";
+import { model, onEngineEvent } from "../state/store";
 import { hasWebGl, WorkshopScene } from "../scene/workshop-scene";
 
 /** Mounts the PixiJS scene, or says why the plain view is shown instead. */
@@ -32,9 +32,11 @@ export function SceneHost() {
                 sceneRef.current.show(current.state);
             }
         });
+        const stopListening = onEngineEvent(event => sceneRef.current?.receive(event));
         return () => {
             isMounted = false;
             stopWatching();
+            stopListening();
             sceneRef.current = null;
             scene.destroy();
         };

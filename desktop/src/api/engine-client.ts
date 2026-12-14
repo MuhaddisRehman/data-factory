@@ -27,3 +27,13 @@ export async function postCommand(
     }
     return reply.result;
 }
+
+/** A read-only view from the engine, such as /api/history. */
+export async function getView<T>(address: EngineAddress, path: string): Promise<T> {
+    const response = await fetch(engineUrl(address, path), { headers: authHeaders(address) });
+    const reply = (await response.json()) as T & { error?: string };
+    if (!response.ok || reply.error) {
+        throw new Error(reply.error ?? `The engine answered ${response.status}`);
+    }
+    return reply;
+}

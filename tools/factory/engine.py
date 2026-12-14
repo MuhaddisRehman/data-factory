@@ -37,7 +37,8 @@ from .routing import choose_lane, describe, lane_records
 from .usage import Usage, lane_usage, limit_text
 
 LEARNED_ROUTING = "learned"  # `routing:` in factory.yaml; anything else = first free lane takes it
-MAX_SESSIONS = 8  # per lane; more would mostly burn a plan's limit faster
+MAX_SESSIONS = 8
+PHASE_LOG_TEXT = {"coding": "coding", "gates": "running gates"}  # read back by app_ui/events.py  # per lane; more would mostly burn a plan's limit faster
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
@@ -118,6 +119,8 @@ class Dispatcher:
         self.busy: dict[str, int] = {name: 0 for name in self.lanes}  # sessions at work per lane
         self.account_busy: dict[str, int] = {account: 0 for account in self.account_limit}
         self.session_work: dict[str, str] = {}  # session label -> ticket key it works on
+        # session label -> what it is doing now: {"phase": "coding" | "gates", "attempt", "since"}
+        self.session_phase: dict[str, dict[str, Any]] = {}
         self.reserved: set[str] = set()  # ticket keys a session here is claiming or working on
         self.running_sessions: dict[str, int] = {}
         self.is_learned_routing = config.get("routing") == LEARNED_ROUTING
@@ -173,6 +176,13 @@ class Dispatcher:
             self.busy[lane_name] -= 1
             self.account_busy[self.account_of[lane_name]] -= 1
             self.session_work.pop(self.label(lane_name, slot), None)
+            self.session_phase.pop(self.label(lane_name, slot), None)
+
+    def _enter_phase(self, label: str, ticket: Ticket, phase: str, attempt: int) -> None:
+        """Records what a session is doing, for the app, and logs it ("DEMO-5 attempt 1: coding")."""
+        since = self.session_phase.get(label, {}).get("since", time.monotonic())
+        self.session_phase[label] = {"phase": phase, "attempt": attempt, "since": since}
+        self.log(label, f"{ticket.key} attempt {attempt}: {PHASE_LOG_TEXT[phase]}")
 
     def _rest_account(self, lane_name: str, minutes: float) -> None:
         self.cooldown_until[self.account_of[lane_name]] = time.monotonic() + minutes * 60
@@ -355,6 +365,7 @@ class Dispatcher:
             task = path / ".factory" / "task.md"
             task.parent.mkdir(exist_ok=True)
             task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from), encoding="utf-8")
+            self._enter_phase(label, ticket, "coding", attempts)
             if lane.get("isolation") == "docker":
                 container = container_name(lane_name, ticket.key)
                 self.runner(["docker", "rm", "-f", container], path, 60)  # leftover from a crash
@@ -385,6 +396,7 @@ class Dispatcher:
                 self.log(label, f"{ticket.key} attempt {attempts}: no changes")
                 continue
             self._git(["commit", "-q", "-m", self._commit_message(ticket, lane_name, ticket.summary)], path)
+            self._enter_phase(label, ticket, "gates", attempts)
             gcode, gout = self.runner(gate_cmd, path, 900)
             if gcode == 0:
                 outcome = "passed"

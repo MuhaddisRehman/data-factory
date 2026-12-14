@@ -9,7 +9,7 @@ Tick the Progress list as each milestone finishes.
 - [x] Web visual MVP (`tools/factory/app_ui/web/workshop/preview.*`)
 - [ ] M0 Foundations: built and checked on Linux (Tue 2026-12-15); waiting for the first CI run on macOS and Windows
 - [x] M1a Sessions (multi-session engine): Tue 2026-12-15; see "M1a notes"
-- [ ] M1b Scene
+- [ ] M1b Scene: built and checked on Linux (Tue 2026-12-15); waiting for your look at the animation; see "M1b notes"
 - [ ] M2 Live output
 - [ ] M3 Review and merge
 - [ ] M4 Chat
@@ -384,6 +384,34 @@ This is built at the start of M1, before the scene, so the layout is designed fo
   - Removing a stale `index.lock`: M2.
   - Chat sessions counting against `max_sessions`: M4.
   - The Sessions stepper in the Staff room: M5.
+
+## M1b notes (Tue 2026-12-15)
+- **Engine:**
+  - `app_ui/events.py` `parse_event` reads every log line into `{kind, who, lane, slot, ticket, attempt, …}`. Unknown lines become `note`.
+  - The SSE `event` carries `{line, parsed}`.
+  - Two new log lines: `KEY attempt N: coding` and `KEY attempt N: running gates`.
+  - Each session row in the state has `phase`, `attempt` and `working_seconds`, and the state has `max_attempts`.
+- **Scene** (`desktop/src/scene/`):
+  - `layout.ts`: seats and walkway, pure.
+  - `bean.ts`: the approved rig, read from SVG with its moods and poses.
+  - `desk.ts`: the status screen.
+  - `room.ts`: board, window, done shelf, door sign, cubbies with the bell, nap corner, lights.
+  - `effects.ts`: bubbles, particles, handoff thread.
+  - `agent.ts`: plays beats as walks, waits and actions.
+  - `choreography.ts`: event → beat, minimum beat lengths, settling into the state, snapping when more than 5 s behind.
+- **Controls:**
+  - open/close;
+  - clock in/out per agent (only while the shop is closed, as the engine requires);
+  - new sticky note, with "Draft it" by an agent;
+  - put back on the board (needs-you list);
+  - notebook (`/api/history`).
+- **Accessible mirror:** the side list describes every session ("codex 2, running gates on DEMO-5, attempt 2 of 2") in a polite live region.
+- **Demo pace:** `data-factory serve --demo --pace 6` makes each simulated attempt take 6 s, so the story can be watched.
+- **Not yet:**
+  - **Per-gate chips on the screen:** the engine logs only pass/fail.
+  - **Thought bubbles from live output:** M2.
+  - **A clocked-in agent walking in through the door:** it appears at the doorway now; M5 makes it a story beat.
+  - **Clicking notes in the scene:** controls are DOM-only for now.
 
 ## Verification
 - Each milestone has a demo on Linux:
