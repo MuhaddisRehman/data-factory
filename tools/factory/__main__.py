@@ -121,7 +121,9 @@ def cmd_app(config: dict, port: int, should_open_browser: bool) -> None:
     from .app_ui.controller import Controller
     from .app_ui.server import serve
 
-    serve(Controller(config), port, should_open_browser)
+    controller = Controller(config)
+    controller.prepare_settings()
+    serve(controller, port, should_open_browser)
 
 
 def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> None:

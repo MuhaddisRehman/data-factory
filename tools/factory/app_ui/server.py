@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -90,7 +92,11 @@ def make_server(controller: Controller, port: int = 0) -> ThreadingHTTPServer:
             if not self._is_authed():
                 self._json({"error": "bad token"}, HTTPStatus.FORBIDDEN)
                 return
-            views = {"/api/state": controller.state, "/api/history": controller.history}
+            views = {
+                "/api/state": controller.state,
+                "/api/history": controller.history,
+                "/api/setup": controller.setup,
+            }
             if route not in views:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -104,14 +110,31 @@ def make_server(controller: Controller, port: int = 0) -> ThreadingHTTPServer:
                 self._json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
                 return
             route = urlparse(self.path).path
+            if route == "/api/quit":
+                self._json({"ok": True})
+                controller.close()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             try:
                 body = self._body()
+                jobs = controller.setup_jobs
                 actions = {
                     "/api/start": lambda: controller.start(),
                     "/api/stop": lambda: controller.stop(),
                     "/api/lanes/enabled": lambda: controller.set_lane_enabled(
                         str(body["name"]), bool(body["is_enabled"])
                     ),
+                    "/api/setup/install": lambda: jobs.install(str(body["name"])),
+                    "/api/setup/sign-in": lambda: jobs.sign_in(str(body["name"])),
+                    "/api/setup/code": lambda: jobs.submit_code(
+                        str(body["name"]), str(body["code"])
+                    ),
+                    "/api/setup/cancel": lambda: jobs.cancel(str(body["name"])),
+                    "/api/setup/test": lambda: jobs.test(str(body["name"])),
+                    "/api/setup/publishing": lambda: controller.set_publishing(
+                        bool(body["is_pushing"])
+                    ),
+                    "/api/setup/shortcut": lambda: controller.add_shortcut(),
                     "/api/tickets/add": lambda: controller.add_ticket(body),
                     "/api/tickets/retry": lambda: controller.retry(str(body["key"])),
                     "/api/tickets/draft": lambda: controller.draft_ticket(
@@ -151,9 +174,26 @@ def open_browser_quietly(url: str) -> None:
             os.close(descriptor)
 
 
+def is_handoff_at(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310 (our own address)
+            return (response.headers.get("Server") or "").startswith("Handoff")
+    except OSError:
+        return False
+
+
 def serve(controller: Controller, port: int, should_open_browser: bool = True) -> None:
     """Runs the app until Ctrl+C."""
-    server = make_server(controller, port)
+    try:
+        server = make_server(controller, port)
+    except OSError:  # opened twice from the applications menu: show the one already running
+        url = f"http://127.0.0.1:{port}/"
+        if not is_handoff_at(url):
+            raise
+        print(f"Handoff is already open: {url}", flush=True)
+        if should_open_browser:
+            open_browser_quietly(url)
+        return
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Handoff app: {url}  (Ctrl+C to quit)", flush=True)
     if should_open_browser:
@@ -161,6 +201,7 @@ def serve(controller: Controller, port: int, should_open_browser: bool = True) -
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        controller.stop()
+        pass
     finally:
+        controller.close()
         server.server_close()

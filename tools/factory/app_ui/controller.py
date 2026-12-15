@@ -16,11 +16,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..config import enabled_lanes, save_lane_enabled, stack_profile
+from ..config import enabled_lanes, load_config, save_lane_enabled, stack_profile
 from ..engine import Dispatcher, docker_command, run_cmd
 from ..model import ACTIVE, Ticket, blockers, lane_may_take, matches_limit
 from ..queues import YamlQueue, make_queue
 from ..routing import LaneRecord, expected_cost_per_success, lane_records
+from ..setup import SetupJobs, add_shortcut, ensure_local_settings, save_publishing, setup_view
 from ..usage import limit_text
 from .drafting import (
     DRAFT_FILE,
@@ -51,6 +52,7 @@ class Controller:
         self.drafts: dict[str, dict[str, Any]] = {}
         self.drafting_lanes: set[str] = set()
         self._lock = threading.Lock()
+        self.setup_jobs = SetupJobs(config)
 
     # ------------------------------------------------------------------ log
     def log(self, line: str) -> None:
@@ -99,6 +101,29 @@ class Controller:
             raise RuntimeError("Stop the factory before turning AIs on or off.")
         self.config["lanes"][name]["enabled"] = bool(is_enabled)
         save_lane_enabled(self.root, name, bool(is_enabled))
+
+    # ------------------------------------------------------------------ setup
+    def prepare_settings(self) -> None:
+        """First run: write the personal settings file. New people start with work kept on this
+        computer; pushing to GitHub is something they choose."""
+        if ensure_local_settings(self.root):
+            self.config["worker"] = load_config(self.root).get("worker", "")
+            save_publishing(self.config, is_pushing=False)
+
+    def setup(self) -> dict[str, Any]:
+        return setup_view(self.config)
+
+    def set_publishing(self, is_pushing: bool) -> None:
+        if self.is_running:
+            raise RuntimeError("Stop the factory before changing where finished work goes.")
+        save_publishing(self.config, is_pushing)
+
+    def add_shortcut(self) -> None:
+        add_shortcut(self.root)
+
+    def close(self) -> None:
+        self.stop()
+        self.setup_jobs.close()
 
     # ------------------------------------------------------------------ views
     def lanes_view(self) -> list[dict[str, Any]]:
@@ -219,6 +244,7 @@ class Controller:
             "lanes": self.lanes_view(),
             "board": self.board(),
             "log": list(self.log_lines),
+            "setup_jobs": self.setup_jobs.view(),
             "templates": [template["name"] for template in TEMPLATES],
         }
 
