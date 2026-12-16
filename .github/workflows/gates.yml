@@ -1,0 +1,27 @@
+# The same checks people and agents run locally. No AI tokens and no secrets are used.
+name: gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the protect gate reads every commit since origin/main
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install the locked dependencies
+        run: uv sync --locked
+      - name: Factory tests
+        run: uv run python -m unittest discover -s tools/tests -t .
+      - name: Gates (lint, format, test, smoke, protect)
+        run: uv run data-factory gate all
