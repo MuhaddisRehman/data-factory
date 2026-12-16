@@ -181,6 +181,7 @@ export class WorkshopScene {
         const now = performance.now();
         const seconds = Math.min(MAX_FRAME_SECONDS, deltaMilliseconds / 1000);
         const isStill = this.reducedMotion.matches;
+        this.keepFetchedNotes(); // before the agents move, so each finds its note on the board
         for (const agent of this.agents.values()) {
             agent.tick(now, seconds, isStill);
         }
@@ -192,9 +193,9 @@ export class WorkshopScene {
         }
     }
 
-    /** A note stays on the board until the agent fetching it arrives, though the state moved on. */
+    /** A note stays on the board until the agent fetching it takes it, though the state moved on. */
     private keepFetchedNotes(): void {
-        const fetching = [...this.agents.values()].map(agent => agent.fetching).filter(Boolean);
+        const fetching = [...this.agents.values()].flatMap(agent => agent.fetching);
         const signature = fetching.join(",");
         if (signature !== this.keptNotes && this.state) {
             this.keptNotes = signature;

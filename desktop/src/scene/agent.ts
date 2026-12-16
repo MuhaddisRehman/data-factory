@@ -79,6 +79,9 @@ export class Agent {
 
     private isAway = false;
 
+    /** The ticket whose note the current fetch has already taken off the board. */
+    private takenTicket = "";
+
     constructor(
         lane: Lane,
         session: Session,
@@ -105,13 +108,14 @@ export class Agent {
 
     /** Puts the desk at its seat; a new agent starts in its chair. */
     seat(seat: Point, scale: number, napIndex: number, isFirst: boolean): void {
+        const isSeated = this.steps.length === 0 && this.isAtHome;
         this.scale = scale;
         this.napIndex = napIndex;
         this.home = { x: seat.x, y: seat.y + SEATED_DROP * scale };
         this.desk.placeAt(seat, scale);
         this.view.scale.set(scale);
-        if (isFirst) {
-            this.place(this.home);
+        if (isFirst || isSeated) {
+            this.place(this.home); // a seated agent moves with its desk
         }
     }
 
@@ -134,18 +138,17 @@ export class Agent {
         return { x: this.position.x, y: this.position.y - HEAD_HEIGHT * this.scale };
     }
 
-    /** The ticket key the agent is about to take from the board, if any. */
-    get fetching(): string {
-        const beat = this.choreography.beat;
-        return beat.kind === "fetch" && !this.carried.view.visible ? beat.ticket : "";
+    /** The tickets the agent has yet to take from the board; their notes stay pinned. */
+    get fetching(): string[] {
+        return this.choreography.fetches.filter(ticket => ticket !== this.takenTicket);
     }
 
     tick(now: number, deltaSeconds: number, isStill: boolean): void {
         const step = this.choreography.update(now, this.steps.length === 0);
         if (step.isNew) {
-            this.start(step.beat, step.isSnap || isStill);
+            this.start(step.beat, step.isSnap);
         }
-        this.runSteps(deltaSeconds, isStill);
+        this.runSteps(deltaSeconds * this.choreography.hurry(now), isStill);
         if (this.choreography.beat.kind === "code" || this.choreography.beat.kind === "gates") {
             this.workingSeconds += deltaSeconds;
             this.desk.updateTimer(this.workingSeconds);
@@ -163,6 +166,7 @@ export class Agent {
             gates: `${beat.ticket}: running the gates`,
             nap: "Shh… napping 💤",
             off: "Clocked out",
+            prepare: `${beat.ticket}: getting ready`,
         };
         return descriptions[beat.kind] ?? "Waiting for a ticket ☕";
     }
@@ -174,6 +178,7 @@ export class Agent {
     // ------------------------------------------------------------------ beats
     private start(beat: Beat, isSnap: boolean): void {
         this.steps = [];
+        this.takenTicket = "";
         if (beat.says) {
             this.say(beat.says, toneOf(beat));
         }
@@ -193,31 +198,28 @@ export class Agent {
                 this.fetch(beat.ticket);
                 break;
             case "code":
-                this.goHome();
-                this.actNext("focused", "type");
-                this.showWork(
-                    beat,
-                    beat.attempt > 1 ? `repairing · try ${beat.attempt}` : "coding"
-                );
-                this.holdDeskNote(beat.ticket);
-                break;
             case "gates":
+            case "prepare":
                 this.goHome();
-                this.actNext("focused", "clipboard");
-                this.showWork(beat, "running gates", "warn");
-                this.holdDeskNote(beat.ticket);
+                this.then(() => this.work(beat));
                 break;
             case "pass":
                 this.results[Math.max(0, beat.attempt - 1)] = "good";
-                this.actNext("proud", "cheer");
-                this.showWork(beat, "gates passed", "good");
-                this.hooks.burst(this.head);
+                this.goHome();
+                this.then(() => {
+                    this.act("proud", "cheer");
+                    this.showWork(beat, "gates passed", "good");
+                    this.hooks.burst(this.head);
+                });
                 break;
             case "fail":
                 this.results[Math.max(0, beat.attempt - 1)] = "bad";
-                this.actNext("worried", "idle");
-                this.bean.wobble();
-                this.showWork(beat, beat.says?.replace("…", "") ?? "failed", "bad");
+                this.goHome();
+                this.then(() => {
+                    this.act("worried", "idle");
+                    this.bean.wobble();
+                    this.showWork(beat, beat.says?.replace("…", "") ?? "failed", "bad");
+                });
                 break;
             case "deliver":
                 this.deliver(beat);
@@ -226,7 +228,8 @@ export class Agent {
                 this.shelve(beat.ticket);
                 break;
             case "yawn":
-                this.actNext("yawn", "stretch");
+                this.goHome();
+                this.then(() => this.act("yawn", "stretch"));
                 this.desk.show({ phase: "usage limit", ticket: beat.ticket, tone: "warn" });
                 break;
             case "nap":
@@ -243,6 +246,21 @@ export class Agent {
         }
     }
 
+    /** Sits at the desk working on the ticket: setting up, coding, or running the gates. */
+    private work(beat: Beat): void {
+        this.holdDeskNote(beat.ticket);
+        if (beat.kind === "prepare") {
+            this.act("focused", "idle");
+            this.desk.show({ idle: `📝 reading ${beat.ticket}` });
+        } else if (beat.kind === "gates") {
+            this.act("focused", "clipboard");
+            this.showWork(beat, "running gates", "warn");
+        } else {
+            this.act("focused", "type");
+            this.showWork(beat, beat.attempt > 1 ? `repairing · try ${beat.attempt}` : "coding");
+        }
+    }
+
     private fetch(ticket: string): void {
         const notePlace = this.hooks.room.notePosition(ticket);
         const stand = notePlace ? { x: notePlace.x, y: WALK_Y } : boardStand(1);
@@ -255,15 +273,15 @@ export class Agent {
             const info = this.hooks.ticketInfo(ticket);
             this.carried.show({ key: ticket, kind: info.kind, summary: info.summary });
             this.carried.view.visible = true;
+            this.takenTicket = ticket;
             this.hooks.room.hideNote(ticket, true);
             this.act("happy", "carry");
         });
         this.walk(this.home);
         this.then(() => {
             this.carried.view.visible = false;
-            this.holdDeskNote(ticket);
             this.bean.faceLeft(false);
-            this.act("focused", "idle");
+            this.work({ attempt: 0, kind: "prepare", ticket });
         });
     }
 
@@ -322,11 +340,13 @@ export class Agent {
         this.deskNote.view.visible = false;
         this.carried.view.visible = false;
         this.goHome();
-        this.then(() => this.act(mood, "idle"));
-        this.desk.show({ idle: screen });
+        this.then(() => {
+            this.act(mood, "idle");
+            this.desk.show({ idle: screen });
+        });
     }
 
-    /** Jumps straight to where the beat is played, without walking (the queue fell behind). */
+    /** Jumps straight to where the beat is played, without walking (nobody was watching). */
     private snapTo(beat: Beat): void {
         this.carried.view.visible = false;
         this.hooks.room.hideNote(beat.ticket, false);
@@ -346,11 +366,8 @@ export class Agent {
             this.desk.show({ idle: "💤 resting · back soon" });
             return;
         }
-        if (beat.kind === "code" || beat.kind === "gates") {
-            const isGates = beat.kind === "gates";
-            this.act("focused", isGates ? "clipboard" : "type");
-            this.showWork(beat, isGates ? "running gates" : "coding", isGates ? "warn" : "plain");
-            this.holdDeskNote(beat.ticket);
+        if (beat.kind === "code" || beat.kind === "gates" || beat.kind === "prepare") {
+            this.work(beat);
             return;
         }
         this.deskNote.view.visible = false;
@@ -394,11 +411,6 @@ export class Agent {
         });
     }
 
-    /** Sets the face and pose once the steps before it (a walk home, say) are done. */
-    private actNext(mood: Mood, pose: Pose): void {
-        this.then(() => this.act(mood, pose));
-    }
-
     private act(mood: Mood, pose: Pose): void {
         this.bean.setMood(mood);
         this.bean.setPose(pose);
@@ -408,8 +420,12 @@ export class Agent {
         this.steps.push({ kind: "do", run });
     }
 
+    private get isAtHome(): boolean {
+        return this.position.x === this.home.x && this.position.y === this.home.y;
+    }
+
     private goHome(): void {
-        if (this.position.x !== this.home.x || this.position.y !== this.home.y) {
+        if (!this.isAtHome) {
             this.walk(this.home);
             this.then(() => this.bean.faceLeft(false));
         }
