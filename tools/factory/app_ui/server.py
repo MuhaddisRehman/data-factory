@@ -15,9 +15,11 @@ The token reaches the desktop page through Tauri, never through HTML. Live updat
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 import threading
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,11 +59,12 @@ class EngineServer(ThreadingHTTPServer):
     controller: Controller
 
     def request_shutdown(self) -> None:
-        """Stops claiming, ends every event stream, then stops serving. Safe to call twice."""
+        """Stops claiming, cancels any install or sign-in, ends every event stream, then stops
+        serving. Safe to call twice."""
         if getattr(self, "_is_shutting_down", False):
             return
         self._is_shutting_down = True
-        self.controller.stop()
+        self.controller.close()
         self.hub.close()
         threading.Thread(target=self.shutdown, daemon=True, name="shutdown").start()
 
@@ -201,7 +204,11 @@ def make_server(
             if route == "/api/events":
                 self._events()
                 return
-            views = {"/api/state": controller.state, "/api/history": controller.history}
+            views = {
+                "/api/state": controller.state,
+                "/api/history": controller.history,
+                "/api/setup": controller.setup,
+            }
             if route not in views:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -221,12 +228,24 @@ def make_server(
                 return
             try:
                 body = self._body()
+                jobs = controller.setup_jobs
                 actions = {
                     "/api/start": lambda: controller.start(),
                     "/api/stop": lambda: controller.stop(),
                     "/api/lanes/enabled": lambda: controller.set_lane_enabled(
                         str(body["name"]), bool(body["is_enabled"])
                     ),
+                    "/api/setup/install": lambda: jobs.install(str(body["name"])),
+                    "/api/setup/sign-in": lambda: jobs.sign_in(str(body["name"])),
+                    "/api/setup/code": lambda: jobs.submit_code(
+                        str(body["name"]), str(body["code"])
+                    ),
+                    "/api/setup/cancel": lambda: jobs.cancel(str(body["name"])),
+                    "/api/setup/test": lambda: jobs.test(str(body["name"])),
+                    "/api/setup/publishing": lambda: controller.set_publishing(
+                        bool(body["is_pushing"])
+                    ),
+                    "/api/setup/shortcut": lambda: controller.add_shortcut(),
                     "/api/tickets/add": lambda: controller.add_ticket(body),
                     "/api/tickets/retry": lambda: controller.retry(str(body["key"])),
                     "/api/tickets/draft": lambda: controller.draft_ticket(
@@ -252,7 +271,6 @@ def open_browser_quietly(url: str) -> None:
     """Opens the page without letting the browser print into this terminal. Chrome logs harmless
     errors (e.g. "zygote ... Broken pipe") when it hands the address to a window already open,
     because the browser it starts inherits our stdout and stderr."""
-    import os
     import webbrowser
 
     saved = [os.dup(1), os.dup(2)]
@@ -272,7 +290,9 @@ def _exit_when_stdin_closes(server: EngineServer) -> None:
     """The desktop shell holds our stdin open. When it closes, even because the shell was killed,
     the engine shuts down instead of running on without a window."""
     try:
-        while sys.stdin.buffer.read(1024):
+        # os.read, not sys.stdin: a thread waiting inside sys.stdin holds its lock, and Python
+        # aborts if it exits while that lock is held (after POST /api/shutdown).
+        while os.read(sys.stdin.fileno(), 1024):
             pass
     except (OSError, ValueError):
         pass
@@ -298,15 +318,32 @@ def serve_headless(
     except KeyboardInterrupt:
         server.request_shutdown()
     finally:
-        controller.stop()
+        controller.close()
         if controller.thread:
             controller.thread.join(SHUTDOWN_WAIT_SECONDS)
         server.server_close()
 
 
+def is_handoff_at(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310 (our own address)
+            return (response.headers.get("Server") or "").startswith("Handoff")
+    except OSError:
+        return False
+
+
 def serve(controller: Controller, port: int, should_open_browser: bool = True) -> None:
     """Runs the app until Ctrl+C."""
-    server = make_server(controller, port)
+    try:
+        server = make_server(controller, port)
+    except OSError:  # opened twice from the applications menu: show the one already running
+        url = f"http://127.0.0.1:{port}/"
+        if not is_handoff_at(url):
+            raise
+        print(f"Handoff is already open: {url}", flush=True)
+        if should_open_browser:
+            open_browser_quietly(url)
+        return
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Handoff app: {url}  (Ctrl+C to quit)", flush=True)
     if should_open_browser:
@@ -314,6 +351,7 @@ def serve(controller: Controller, port: int, should_open_browser: bool = True) -
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        controller.stop()
+        pass
     finally:
+        controller.close()
         server.server_close()

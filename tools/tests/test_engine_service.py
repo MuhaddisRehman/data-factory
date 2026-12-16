@@ -36,6 +36,7 @@ class FakeSource:
     def __init__(self) -> None:
         self.log_count = 0
         self.is_running = False
+        self.is_closed = False
         self.lines: list[str] = []
 
     def add_line(self, line: str) -> None:
@@ -48,8 +49,12 @@ class FakeSource:
     def history(self) -> dict:
         return {}
 
-    def stop(self) -> None:
-        self.is_running = False
+    def setup(self) -> dict:
+        return {}
+
+    def close(self) -> None:
+        """The real one stops the factory and cancels any install or sign-in."""
+        self.is_closed = True
 
 
 def drain(subscription) -> list:
@@ -188,12 +193,13 @@ class Server(unittest.TestCase):
         rest = response.read().decode()  # returns because the server ends the stream
         self.assertEqual(kinds[:2], ["state", "event"])
         self.assertIn("event: bye", rest)
+        self.assertTrue(self.source.is_closed)
 
 
 class Handshake(unittest.TestCase):
-    def test_prints_a_handshake_and_exits_when_stdin_closes(self):
+    def start_engine(self) -> subprocess.Popen:
         environment = {**os.environ, "PYTHONPATH": str(ROOT)}
-        engine = subprocess.Popen(
+        return subprocess.Popen(
             [sys.executable, "-m", "tools.factory", "serve", "--demo"],
             cwd=ROOT,
             stdin=subprocess.PIPE,
@@ -202,6 +208,9 @@ class Handshake(unittest.TestCase):
             env=environment,
             text=True,
         )
+
+    def test_prints_a_handshake_and_exits_when_stdin_closes(self):
+        engine = self.start_engine()
         try:
             line = engine.stdout.readline()
             self.assertTrue(line.startswith(HANDSHAKE_PREFIX), line)
@@ -212,6 +221,21 @@ class Handshake(unittest.TestCase):
         finally:
             if engine.poll() is None:
                 engine.kill()
+            engine.stdout.close()
+
+    def test_exits_cleanly_when_asked_to_shut_down(self):
+        engine = self.start_engine()
+        try:
+            handshake = json.loads(engine.stdout.readline()[len(HANDSHAKE_PREFIX) :])
+            connection = http.client.HTTPConnection("127.0.0.1", handshake["port"], timeout=10)
+            connection.request("POST", "/api/shutdown", b"{}", {"X-DF-Token": handshake["token"]})
+            self.assertEqual(connection.getresponse().status, 200)
+            connection.close()
+            self.assertEqual(engine.wait(ENGINE_EXIT_SECONDS), 0)
+        finally:
+            if engine.poll() is None:
+                engine.kill()
+            engine.stdin.close()
             engine.stdout.close()
 
 

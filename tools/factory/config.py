@@ -1,6 +1,7 @@
 """Loads factory.yaml (shared, committed) merged with lanes.local.yaml (per person, gitignored)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +93,25 @@ def save_lane_enabled(root: Path, lane_name: str, is_enabled: bool) -> None:
                 lines.insert(lane_start + 1, enabled_line)
             else:
                 lines[enabled_at] = enabled_line
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def save_setting(root: Path, key: str, value: str) -> None:
+    """Writes one top-level text setting into lanes.local.yaml, keeping every other line."""
+    path = root / LOCAL_FILE
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    setting_line = f"{key}: {json.dumps(value)}"
+    found_at = next((i for i, line in enumerate(lines) if line.startswith(f"{key}:")), None)
+    if found_at is not None:
+        lines[found_at] = setting_line
+    else:
+        lanes_at = next((i for i, line in enumerate(lines) if line.rstrip() == "lanes:"), None)
+        if lanes_at is None:
+            lines.append(setting_line)
+        else:  # above the comment that belongs to `lanes:`
+            while lanes_at > 0 and lines[lanes_at - 1].startswith("#"):
+                lanes_at -= 1
+            lines[lanes_at:lanes_at] = [setting_line, ""]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

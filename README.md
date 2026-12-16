@@ -93,6 +93,13 @@ websites cannot drive the factory through your browser.
 
 ## Use it with your own subscriptions
 
+**In the app (recommended).** Run `uv run data-factory app` once. The **Set up** page opens and
+guides you: install and sign in to your AIs, test each one, turn it on, choose where finished work
+goes, then write the first ticket. On Linux it can also add Handoff to your applications menu, so
+you do not need the terminal again.
+
+**Or in the terminal:**
+
 1. **Log in to your CLIs** once, as you normally would: `claude` and/or `codex login`.
 2. **Run the setup check:**
    ```bash

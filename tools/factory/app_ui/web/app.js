@@ -20,7 +20,7 @@ const STORAGE_SEEN_LANDING = "handoff.seenLanding";
 const STORAGE_RUN_STARTED = "handoff.runStartedAt";
 const STORAGE_RELOADED_FOR_TOKEN = "handoff.reloadedForToken";
 const KEY_PATTERN = /(?<![/\w-])\b[A-Z][A-Z0-9]*-\d+\b(?![/\w-])/g;
-const VIEWS = ["landing", "control", "insights"];
+const VIEWS = ["landing", "control", "insights", "setup"];
 
 const COLUMNS = [
     { status: "todo", title: "Queue", isOptional: false },
@@ -257,6 +257,7 @@ function showView(name) {
     if (name !== "landing") localStorage.setItem(STORAGE_SEEN_LANDING, "1");
     if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
     if (name === "insights" || name === "landing") refreshHistory(true);
+    if (name === "setup") refreshSetup();
     $(".main").scrollTo(0, 0);
 }
 
@@ -735,6 +736,10 @@ function isComposerOpen() {
 }
 
 function openComposer() {
+    if (hasNoAi()) { // an AI has to be on before it can draft or take a ticket
+        showView("setup");
+        return;
+    }
     if (app.view === "landing") showView("control");
     app.composerOpener = document.activeElement;
     const composer = $("#composer");
@@ -926,6 +931,7 @@ async function refresh() {
     renderBoard(data.board);
     renderLog(data.log);
     renderLanding(data);
+    updateSetup(data);
     fillSelect($("#nt-template"), data.templates);
     // Only AIs that are on can draft: one that is off is usually not set up on this machine.
     fillSelect($("#nt-lane"), data.lanes.filter(lane => lane.is_enabled).map(lane => lane.name));
@@ -942,8 +948,8 @@ function isTyping(target) {
 
 function bindEvents() {
     $("#logo").addEventListener("click", () => showView("landing"));
-    $("#landing-open").addEventListener("click", () => showView("control"));
-    $("#landing-open-top").addEventListener("click", () => showView("control"));
+    $("#landing-open").addEventListener("click", () => showView(hasNoAi() ? "setup" : "control"));
+    $("#landing-open-top").addEventListener("click", () => showView(hasNoAi() ? "setup" : "control"));
     $("#landing-write").addEventListener("click", openComposer);
     $("#onboarding-new").addEventListener("click", openComposer);
     document.querySelectorAll(".view-tab").forEach(tab =>
@@ -951,7 +957,10 @@ function bindEvents() {
     document.querySelectorAll(".segment").forEach(segment =>
         segment.addEventListener("click", () => showActivity(segment.dataset.activity)));
 
-    $("#start").addEventListener("click", () => runAction("/api/start"));
+    $("#start").addEventListener("click", () => {
+        if (hasNoAi()) showView("setup");
+        else runAction("/api/start");
+    });
     $("#stop").addEventListener("click", () => runAction("/api/stop"));
     $("#new-ticket-button").addEventListener("click", openComposer);
     $("#banner-close").addEventListener("click", hideBanner);
@@ -1024,6 +1033,7 @@ function bindEvents() {
 function start() {
     if (/Mac|iPhone|iPad/.test(navigator.platform || "")) $("#nt-draft-kbd").textContent = "⌘ ↵";
     bindEvents();
+    bindSetup();
     syncTestFiles();
     showActivity("moments");
     showView(initialView());

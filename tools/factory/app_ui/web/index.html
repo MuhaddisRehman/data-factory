@@ -26,6 +26,7 @@
   <nav class="view-switch app-only" role="tablist" aria-label="Views">
     <button type="button" role="tab" class="view-tab" data-view="control" aria-selected="true" aria-controls="view-control">Control room</button>
     <button type="button" role="tab" class="view-tab" data-view="insights" aria-selected="false" aria-controls="view-insights">Insights</button>
+    <button type="button" role="tab" class="view-tab" data-view="setup" aria-selected="false" aria-controls="view-setup">Set up</button>
   </nav>
 
   <div class="topbar-right">
@@ -218,6 +219,49 @@
     </aside>
   </section>
 
+  <!-- ============================================================== set up (setup.js) -->
+  <section class="view setup" id="view-setup" role="tabpanel" aria-label="Set up">
+    <div class="setup-inner">
+      <header class="setup-head">
+        <h1>Set up Handoff</h1>
+        <p>Connect the AIs you already have. You need at least one.</p>
+      </header>
+
+      <section class="setup-step" aria-labelledby="setup-ai-title">
+        <header class="setup-step-head">
+          <span class="how-num">1</span>
+          <div><h2 id="setup-ai-title">Connect your AIs</h2>
+            <p>You sign in on each AI's own page. Handoff never sees your password.</p></div>
+          <button type="button" class="button small" id="setup-check">Check again</button>
+        </header>
+        <div class="setup-tools" id="setup-tools"><p class="setup-loading">Looking for AIs on this computer…</p></div>
+      </section>
+
+      <section class="setup-step" aria-labelledby="setup-work-title">
+        <header class="setup-step-head">
+          <span class="how-num">2</span>
+          <div><h2 id="setup-work-title">Choose where finished work goes</h2>
+            <p>Nothing joins your project's main version until you review it.</p></div>
+        </header>
+        <div class="setup-choices" id="setup-publishing" role="radiogroup" aria-labelledby="setup-work-title"></div>
+      </section>
+
+      <section class="setup-step" aria-labelledby="setup-ticket-title">
+        <header class="setup-step-head">
+          <span class="how-num">3</span>
+          <div><h2 id="setup-ticket-title">Give them a first ticket</h2>
+            <p id="setup-ticket-hint"></p></div>
+          <button type="button" class="button primary" id="setup-first-ticket" disabled>Write the first ticket</button>
+        </header>
+      </section>
+
+      <footer class="setup-foot">
+        <button type="button" class="button" id="setup-shortcut" hidden>Add Handoff to the applications menu</button>
+        <button type="button" class="button ghost" id="setup-quit">Quit Handoff</button>
+      </footer>
+    </div>
+  </section>
+
   <!-- ============================================================== insights -->
   <section class="view insights" id="view-insights" role="tabpanel" aria-label="Insights">
     <div class="insights-inner">
@@ -320,6 +364,7 @@
 </aside>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="setup.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

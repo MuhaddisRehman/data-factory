@@ -254,5 +254,7 @@ project: run `uv add --dev ruff`").
 - [ ] Phase 1b: several projects, tickets kept apart, user-level lanes, shared cooldowns, switcher
 - [ ] Phase 2: checks in the project's environment
 - [ ] Phase 3: setup wizard (catalog, endpoints, screens, `doctor` reuses it)
+  - Done in the browser app: install, sign in, test, on/off, local or GitHub, first ticket.
+  - Left: project picker (needs Phase 1), model picker, adding a custom tool.
 - [ ] Phase 4: PyInstaller + pywebview, AppImage / dmg / exe, CI release
 - [ ] Phase 5: tests, clean-machine run, one real outside project
