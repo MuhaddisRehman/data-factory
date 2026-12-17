@@ -33,7 +33,7 @@ class SavingWorkCase(unittest.TestCase):
     """A throwaway project with one ticket, and a fake agent to work on it."""
 
     def setUp(self):
-        self.temporary = Path(tempfile.mkdtemp())
+        self.temporary = Path(tempfile.mkdtemp()).resolve()  # Windows hands out short names (RUNNER~1)
         self.addCleanup(shutil.rmtree, self.temporary, ignore_errors=True)
         home = self.temporary / "home"
         home.mkdir()

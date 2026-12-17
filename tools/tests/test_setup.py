@@ -200,6 +200,7 @@ class Settings(SetupCase):
         self.assertEqual(load_config(self.root)["remote"], "local-only")
 
 
+@unittest.skipIf(os.name == "nt", "the applications menu entry is Linux only")
 class Shortcut(SetupCase):
     def test_quotes_a_folder_with_spaces(self):
         self.add_tool("uv", "#!/bin/sh\n")
