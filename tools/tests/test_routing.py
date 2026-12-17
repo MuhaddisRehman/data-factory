@@ -68,6 +68,10 @@ class LaneRecordsCount(unittest.TestCase):
         record = lane_records(rows, "impl", "medium")["claude"]
         self.assertEqual((record.passes, record.failures), (1, 0))
 
+    def test_a_ticket_that_was_only_checked_again_says_nothing_about_the_lane(self):
+        rows = [run_row("claude", "review") | {"attempts": 0}]
+        self.assertEqual(lane_records(rows, "impl", "medium"), {})
+
     def test_posterior_pulls_a_small_sample_toward_half(self):
         self.assertAlmostEqual(LaneRecord(passes=1).posterior_pass_rate, 2 / 3)
         self.assertAlmostEqual(LaneRecord().posterior_pass_rate, 0.5)

@@ -311,7 +311,9 @@ class Controller:
             ticket.status == ACTIVE and self.is_running
         ):
             raise ValueError(f"{key} is {ticket.status}; only stuck tickets can be put back")
-        self.queue.release(ticket, "todo", note="Put back in the queue from the app.")
+        # the next run continues the earlier attempt; a ticket stuck in progress keeps what it was resuming
+        resume_branch = (ticket.branch if ticket.status == "needs_human" else "") or ticket.resume_branch
+        self.queue.release(ticket, "todo", note="Put back in the queue from the app.", resume_branch=resume_branch)
         self.note("", f"{key} put back in the queue")
 
     # ------------------------------------------------------------------ drafting

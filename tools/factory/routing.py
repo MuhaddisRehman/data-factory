@@ -70,6 +70,8 @@ def lane_records(rows: list[dict[str, Any]], kind: str, difficulty: str) -> dict
     for row in rows:
         if row.get("kind") != kind or row.get("difficulty") != difficulty:
             continue
+        if row.get("attempts") == 0:  # only checked again, no agent ran: says nothing about the lane
+            continue
         outcome = row.get("outcome")
         if outcome not in PASSING_OUTCOMES and outcome not in FAILING_OUTCOMES:
             continue

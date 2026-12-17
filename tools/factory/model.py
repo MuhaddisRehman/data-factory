@@ -24,7 +24,7 @@ class Ticket:
     claimed_at: str = ""
     branch: str = ""
     built_lane: str = ""
-    resume_branch: str = ""  # unfinished work left by a lane that hit its usage limit
+    resume_branch: str = ""  # work to continue: left at a usage limit, or an attempt a person put back
     note: str = ""
 
     @classmethod
@@ -41,6 +41,8 @@ class Ticket:
 
 
 BRANCH_PREFIX = "agent/"
+RETRY_NOTE = ("An earlier attempt at this ticket ({lane}) is already in your files, but it was not accepted. "
+              "Continue from it and fix what is wrong, do not start over.")
 RESUME_NOTE = ("Another lane ({lane}) started this ticket and hit its usage limit. Its unfinished work "
                "is already in your files: continue it, do not start over.")
 
@@ -121,7 +123,7 @@ def covering_ticket(built: Ticket, tickets: list[Ticket]) -> Ticket | None:
 
 
 def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: str = "",
-                 tests_dir: str = "tests/", resumed_from: str = "") -> str:
+                 tests_dir: str = "tests/", resumed_from: str = "", is_retry: bool = False) -> str:
     lines = [
         f"# Ticket {ticket.key}: {ticket.summary}",
         "",
@@ -136,7 +138,7 @@ def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: st
     else:
         lines.append(f"Do not edit anything in {tests_dir}.")
     if resumed_from:
-        lines += ["", RESUME_NOTE.format(lane=resumed_from)]
+        lines += ["", (RETRY_NOTE if is_retry else RESUME_NOTE).format(lane=resumed_from)]
     if ticket.files:
         lines += ["", "Files:"] + [f"- {f}" for f in ticket.files]
     if ticket.acceptance:
