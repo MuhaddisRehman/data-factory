@@ -29,7 +29,6 @@ LIMIT = "print('usage limit')"
 GIT = "import subprocess; git = lambda *a: subprocess.run(['git', *a], check=True)"
 
 
-@unittest.skipIf(os.name == "nt", "the fake commit hooks are shell scripts")
 class SavingWorkCase(unittest.TestCase):
     """A throwaway project with one ticket, and a fake agent to work on it."""
 

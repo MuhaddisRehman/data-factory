@@ -4,6 +4,7 @@ Run: python -m unittest tools.tests.test_working_ais -v
 """
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,7 @@ from tools.factory.app_ui.controller import Controller
 from tools.factory.app_ui.drafting import clean_paths, find_json
 from tools.factory.engine import Dispatcher, only_dispatcher_here, run_cmd
 from tools.factory.model import Ticket, eligible_lanes
+from tools.tests.fake_tools import add_tool, path_with_only
 from tools.tests.test_saving_work import BRANCH, LIMIT, WRITE, SavingWorkCase
 
 WAIT_SECONDS = 20
@@ -34,6 +36,9 @@ def wait_until(is_ready) -> bool:
 
 def is_alive(process_id: int) -> bool:
     """Whether a process still runs (a zombie has ended)."""
+    if os.name == "nt":
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {process_id}"], capture_output=True, text=True).stdout
+        return str(process_id) in listed
     stat = Path(f"/proc/{process_id}/stat")
     if stat.parent.parent.joinpath("self").exists():
         return stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -140,21 +145,17 @@ class WorkingAis(SavingWorkCase):
         tools.mkdir()
         lane = self.lane(command=["codex", "exec", "--oss", "-m", "qwen:9b", "{prompt}"])
 
-        def add(name: str, script: str) -> None:
-            (tools / name).write_text(f"#!/bin/sh\n{script}\n")
-            (tools / name).chmod(0o755)
-
         def problem() -> str:
             return setup.tool_view(self.project, "local", lane, {})["problem_detail"]
 
-        with unittest.mock.patch.dict(os.environ, {"PATH": str(tools)}):
-            add("codex", "exit 0")
+        with unittest.mock.patch.dict(os.environ, {"PATH": path_with_only(tools)}):
+            add_tool(tools, "codex", "")
             self.assertEqual(problem(), "Local model needs Ollama, which isn't installed.")
-            add("ollama", "exit 1")
+            add_tool(tools, "ollama", "raise SystemExit(1)")
             self.assertIn("not running", problem())
-            add("ollama", "echo 'NAME ID'; echo 'other:1b 1'")
+            add_tool(tools, "ollama", "print('NAME ID'); print('other:1b 1')")
             self.assertIn("qwen:9b", problem())
-            add("ollama", "echo 'NAME ID'; echo 'qwen:9b 1'")
+            add_tool(tools, "ollama", "print('NAME ID'); print('qwen:9b 1')")
             self.assertEqual(problem(), "")
 
     def test_ready_means_this_exact_command_passed_its_test(self):
@@ -172,7 +173,9 @@ class WorkingAis(SavingWorkCase):
     # ------------------------------------------------------------------ stopping and crashing
     def test_a_timeout_also_ends_what_the_agent_started(self):
         pid_file = self.temporary / "pid"
-        code, _ = run_cmd(["sh", "-c", f"sleep 60 & echo $! > {pid_file}; wait"], self.project, timeout=1)
+        agent = ("import subprocess, sys; child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                 f"open({str(pid_file)!r}, 'w').write(str(child.pid)); child.wait()")
+        code, _ = run_cmd([sys.executable, "-c", agent], self.project, timeout=3)
         self.assertEqual(code, 124)
         self.assertTrue(wait_until(lambda: not is_alive(int(pid_file.read_text()))))
 

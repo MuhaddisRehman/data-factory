@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from tools.factory.app_ui.controller import Controller
+from tools.tests.fake_tools import add_tool
 from tools.tests.test_saving_work import BRANCH, LIMIT, WRITE, SavingWorkCase
 
 PULL_REQUEST = "https://example.com/pull/1"
@@ -21,8 +22,8 @@ class Approval(SavingWorkCase):
         tools = self.temporary / "bin"
         tools.mkdir()
         self.gh_calls = self.temporary / "gh-calls.txt"
-        (tools / "gh").write_text(f"#!/bin/sh\necho \"$@\" >> '{self.gh_calls}'\necho {PULL_REQUEST}\n")
-        (tools / "gh").chmod(0o755)
+        add_tool(tools, "gh", f"import sys; open({str(self.gh_calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                              f"print({PULL_REQUEST!r})")
         patcher = mock.patch.dict(os.environ, {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
         patcher.start()
         self.addCleanup(patcher.stop)

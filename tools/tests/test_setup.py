@@ -4,7 +4,6 @@ Run: python -m unittest tools.tests.test_setup -v
 
 import os
 import shutil
-import stat
 import sys
 import tempfile
 import time
@@ -19,10 +18,10 @@ sys.path.insert(0, str(ROOT))
 
 from tools.factory import setup  # noqa: E402
 from tools.factory.config import load_config, save_setting  # noqa: E402
+from tools.tests.fake_tools import add_tool, path_with_only  # noqa: E402
 
 WAIT_SECONDS = 20
-CLAUDE = """#!/usr/bin/env python3
-import pathlib, sys
+CLAUDE = """import pathlib, sys
 home = pathlib.Path(__file__).parent
 if sys.argv[1:] == ["auth", "status"]:
     sys.exit(0 if (home / "signed-in").exists() else print('{"loggedIn": false}') or 1)
@@ -41,16 +40,15 @@ elif (home / "limited").exists():
 else:
     pathlib.Path("hello.py").write_text("def add(a, b):\\n    return a + b\\n")
 """
-NPM = """#!/usr/bin/env python3
-import pathlib, sys
+NPM = f"""import pathlib, sys
+sys.path.insert(0, {str(ROOT)!r})
+from tools.tests.fake_tools import add_tool
 home = pathlib.Path(__file__).parent
 (home / "npm-args").write_text(" ".join(sys.argv[1:]))
-(home / "codex").write_text("#!/bin/sh\\necho Not logged in\\nexit 1\\n")
-(home / "codex").chmod(0o755)
+add_tool(home, "codex", "print('Not logged in'); raise SystemExit(1)")
 """
 
 
-@unittest.skipIf(os.name == "nt", "the fake tools are POSIX scripts")
 class SetupCase(unittest.TestCase):
     def setUp(self):
         self.parent = Path(tempfile.mkdtemp())
@@ -74,11 +72,8 @@ class SetupCase(unittest.TestCase):
                 }
             )
         )
-        for program in ("git", "env", "sh"):
-            (self.tools / program).symlink_to(shutil.which(program))
-        (self.tools / "python3").symlink_to(sys.executable)
         self.add_tool("claude", CLAUDE)
-        patcher = mock.patch.dict(os.environ, {"PATH": str(self.tools)})
+        patcher = mock.patch.dict(os.environ, {"PATH": path_with_only(self.tools)})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.config = load_config(self.root)
@@ -86,9 +81,7 @@ class SetupCase(unittest.TestCase):
         self.addCleanup(self.jobs.close)
 
     def add_tool(self, name, source):
-        path = self.tools / name
-        path.write_text(source)
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        add_tool(self.tools, name, source)
 
     def wait_for(self, is_ready):
         deadline = time.monotonic() + WAIT_SECONDS
