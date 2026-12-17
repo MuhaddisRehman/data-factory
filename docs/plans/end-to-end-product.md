@@ -333,7 +333,7 @@ Each "bug" was reproduced in a throwaway project with a fake agent on `chore/com
 ### Bugs a new user would hit
 | # | What happens | Cause |
 |---|---|---|
-| 1 | **Finished work is lost but shown as ready for review** when git has no name and email set | `process` ignores the result of `git commit`, the gates still pass, then the worktree is deleted |
+| 1 | *Fixed on `fix/A1-false-ready`.* **Finished work is lost but shown as ready for review** when git has no name and email set | `process` ignores the result of `git commit`, the gates still pass, then the worktree is deleted |
 | 2 | With one AI, a feature's tests ticket never starts, so the feature stays "built" | `blockers`: tests must come from a different lane |
 | 3 | A ticket that depends on another never starts | it waits for `done`, which nothing sets for the YAML queue |
 | 4 | Nothing works in a folder with no commit, or whose main branch is not `main` | the branch name is a fixed setting |
@@ -370,9 +370,9 @@ Bugs 8-13 were reproduced with fake agents in throwaway projects; bug 14 was fou
 
 | # | What happens | Cause |
 |---|---|---|
-| 8 | **An agent that did nothing is shown as ready for review** in a project that does not ignore `.factory/` | `git add -A` commits our own `task.md`, so it looks like a change |
-| 9 | **An agent that commits its own work is marked as failed** ("no changes") | only uncommitted changes are counted; auto mode makes this likely |
-| 10 | Work is lost when the project's own commit hook fails (common in Node projects) | same cause as bug 1 |
+| 8 | *Fixed on `fix/A1-false-ready`.* **An agent that did nothing is shown as ready for review** in a project that does not ignore `.factory/` | `git add -A` commits our own `task.md`, so it looks like a change |
+| 9 | *Fixed on `fix/A1-false-ready`.* **An agent that commits its own work is marked as failed** ("no changes") | only uncommitted changes are counted; auto mode makes this likely |
+| 10 | *Fixed on `fix/A1-false-ready`.* Work is lost when the project's own commit hook fails (common in Node projects) | same cause as bug 1 |
 | 11 | "Put back" starts from scratch and drops the earlier attempt from the branch | `worktree add -B` resets the branch to main |
 | 12 | With only Claude on its default settings, "easy" tickets never start | `takes: [hard, medium]` |
 | 13 | Work is pushed to the project's GitHub before anyone approves it; with `gh` a pull request is opened too | `_hand_off` pushes when a remote exists, and `remote: origin` is the default |

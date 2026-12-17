@@ -39,6 +39,16 @@ from .usage import Usage, lane_usage, limit_text
 LEARNED_ROUTING = "learned"  # `routing:` in factory.yaml; anything else = first free lane takes it
 MAX_SESSIONS = 8
 PHASE_LOG_TEXT = {"coding": "coding", "gates": "running gates"}  # read back by app_ui/events.py  # per lane; more would mostly burn a plan's limit faster
+FALLBACK_NAME, FALLBACK_EMAIL = "Handoff", "handoff@localhost"  # used only when git has no name/email
+HOOKS_SKIPPED = "Agent-Hooks: skipped"  # trailer on work saved although the project's commit hook refused it
+COMMIT_BLOCKED = "failed to write commit object"  # git's words when signing fails: no agent can fix that
+# what went wrong with a ticket that needs a person (first words of its note)
+GATES_FAILED = "Gates still failing after retries"
+HOOK_REFUSED = "The project's commit hook still refuses the change after retries"
+NOTHING_CHANGED = "The agent changed no files, even after a retry"
+COMMIT_FAILED = "Git could not commit the change"
+# what _save_unfinished did with work that is not ready
+NOTHING, SAVED, SAVED_WITHOUT_HOOKS, NOT_SAVED = "nothing", "saved", "saved without hooks", "not saved"
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
@@ -198,6 +208,54 @@ class Dispatcher:
     def _ref(self, branch: str) -> str:
         return f"{self.remote}/{branch}" if self.has_remote else branch
 
+    # ------------------------------------------------------------------ saving an agent's work
+    def _head(self, path: Path) -> str:
+        code, out = self._git(["rev-parse", "HEAD"], path)
+        return out.strip() if code == 0 else ""
+
+    def _stage_work(self, path: Path, branch: str, head: str) -> None:
+        """Stages everything that differs from `head`, however the agent left it: uncommitted,
+        committed by itself, or on a branch of its own. The factory then makes the one commit, so its
+        trailers are always right. The factory's own files in .factory/ never count as work."""
+        self._git(["merge", "--quit"], path)  # an unfinished merge would block the soft reset below
+        self._git(["add", "-A"], path)
+        ref = f"refs/heads/{branch}"
+        if self._git(["symbolic-ref", "-q", "HEAD"], path)[1].strip() != ref:
+            self._git(["symbolic-ref", "HEAD", ref], path)  # moves HEAD only; files and index stay
+        if head:
+            self._git(["reset", "-q", "--soft", head], path)
+        self._git(["reset", "-q", "--", ".factory"], path)
+
+    def _snapshot(self, path: Path) -> str:
+        """The staged files as a git tree, to compare against later."""
+        code, out = self._git(["write-tree"], path)
+        return out.strip() if code == 0 and out.strip() else "HEAD"
+
+    def _is_staged_different(self, path: Path, against: str = "HEAD") -> bool:
+        return self._git(["diff", "--cached", "--quiet", against], path)[0] != 0
+
+    def _identity(self, path: Path) -> list[str]:
+        """Git options that supply a name and email when the user never set them; otherwise none."""
+        if all(self._git(["var", name], path)[0] == 0 for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+            return []
+        options: list[str] = []
+        for key, fallback in (("user.name", FALLBACK_NAME), ("user.email", FALLBACK_EMAIL)):
+            code, out = self._git(["config", key], path)
+            if code != 0 or not out.strip():
+                options += ["-c", f"{key}={fallback}"]
+        return options
+
+    def _commit(self, path: Path, branch: str, head: str, message: str) -> str:
+        """Commits the staged work. Returns "" when it is saved, else git's or the hook's output."""
+        command = [*self._identity(path), "commit", "-q", "-m", message]
+        before = self._snapshot(path)
+        code, out = self._git(command, path)
+        if code != 0:
+            self._stage_work(path, branch, head)
+            if self._is_staged_different(path, before):  # the hook fixed files itself: commit those, for 0 tokens
+                code, out = self._git(command, path)
+        return "" if code == 0 else out.strip() or f"git commit failed (exit {code})"
+
     def _record(self, entry: dict[str, Any]) -> None:
         path = self.root / ".factory" / "runs.jsonl"
         path.parent.mkdir(exist_ok=True)
@@ -322,8 +380,6 @@ class Dispatcher:
         base_branch = covered.branch if covered else self.main
         # A ticket left unfinished by a lane that hit its limit starts from that lane's work. The gates
         # still compare against base_branch, so the unfinished commit is checked like any other.
-        start_branch = ticket.resume_branch or base_branch
-        resumed_from = resume_lane(ticket.resume_branch)
         branch = branch_name(ticket, lane_name)
         wt_root = (self.root / self.config.get("worktrees_dir", "../worktrees")).resolve()
         path = wt_root / f"{ticket.key}-{lane_name}"
@@ -331,10 +387,13 @@ class Dispatcher:
 
         if self.has_remote:
             self._git(["fetch", self.remote], self.root)
+        resume_ref = self._resume_ref(ticket.resume_branch)
+        resumed_from = resume_lane(ticket.resume_branch) if resume_ref else ""
         if path.exists():
             self._git(["worktree", "remove", "--force", str(path)], self.root)
         wt_root.mkdir(parents=True, exist_ok=True)
-        code, out = self._git(["worktree", "add", "-B", branch, str(path), self._ref(start_branch)], self.root)
+        code, out = self._git(["worktree", "add", "-B", branch, str(path), resume_ref or self._ref(base_branch)],
+                              self.root)
         if code != 0:
             self.queue.release(ticket, "todo", note=f"Could not create worktree: {out[-300:]}")
             self.log(label, f"{ticket.key} worktree failed: {out.strip()[-200:]}")
@@ -342,7 +401,10 @@ class Dispatcher:
 
         if resumed_from:
             self.log(label, f"{ticket.key} continues the unfinished work of {resumed_from}")
-        outcome, last_failure, attempts = "needs_human", "", 0
+            if HOOKS_SKIPPED in self._git(["log", "-1", "--format=%B"], path)[1]:
+                self._git(["reset", "-q", "--soft", "HEAD^"], path)  # so the hook checks that work after all
+        outcome, problem, last_failure, attempts = "needs_human", GATES_FAILED, "", 0
+        head = self._head(path)  # moves forward with each commit the factory makes
         resume_branch = ticket.resume_branch  # kept if this lane also stops before changing anything
         usage: Usage | None = None  # summed over attempts; an attempt without usage makes cost unknown
         gate_failures = 0
@@ -358,10 +420,9 @@ class Dispatcher:
             if self.is_resting(lane_name):  # another session on this account hit the limit
                 outcome = "quota"
                 self.log(label, f"{ticket.key}: stopping, {self.account_of[lane_name]} is resting")
-                if self._save_unfinished(ticket, lane_name, branch, path):
-                    self.log(label, f"{ticket.key}: saved its unfinished work on {branch} for the next lane")
-                    resume_branch = branch
                 break
+            self._stage_work(path, branch, head)
+            before = self._snapshot(path)
             task = path / ".factory" / "task.md"
             task.parent.mkdir(exist_ok=True)
             task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from), encoding="utf-8")
@@ -384,32 +445,58 @@ class Dispatcher:
                 rests = "cooling down" if account == lane_name else f"every session on {account} rests"
                 self.log(label, f"hit its usage limit; {rests} {minutes:g} min")
                 self._wake_all()  # sessions waiting on this account learn it is resting
-                if self._save_unfinished(ticket, lane_name, branch, path):
-                    self.log(label, f"{ticket.key}: saved its unfinished work on {branch} for the next lane")
-                    resume_branch = branch
                 break
-            for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
-                self.runner(fix, path, 300)
-            self._git(["add", "-A"], path)
-            if self._git(["diff", "--cached", "--quiet"], path)[0] == 0:
-                last_failure = f"The lane made no file changes (exit {code}). Output tail:\n{out[-800:]}"
+            self._stage_work(path, branch, head)
+            if not self._is_staged_different(path, before):  # asked before the fix commands, which may edit files
+                if problem != HOOK_REFUSED:  # else the hook's words say more
+                    problem = NOTHING_CHANGED
+                    last_failure = f"The lane made no file changes (exit {code}). Output tail:\n{out[-800:]}"
                 self.log(label, f"{ticket.key} attempt {attempts}: no changes")
                 continue
-            self._git(["commit", "-q", "-m", self._commit_message(ticket, lane_name, ticket.summary)], path)
+            for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
+                self.runner(fix, path, 300)
+            self._stage_work(path, branch, head)
+            if not self._is_staged_different(path):
+                problem = NOTHING_CHANGED
+                last_failure = "The lane's edits cancel out: the files are the same as before the ticket."
+                self.log(label, f"{ticket.key} attempt {attempts}: no changes")
+                continue
+            refusal = self._commit(path, branch, head, self._commit_message(ticket, lane_name, ticket.summary))
+            if refusal:
+                is_blocked = COMMIT_BLOCKED in refusal
+                problem = COMMIT_FAILED if is_blocked else HOOK_REFUSED
+                last_failure = f"git commit was refused:\n{refusal[-2000:]}"
+                gate_failures += 1
+                self.log(label, f"{ticket.key} attempt {attempts}: gates failed: git commit was refused")
+                if is_blocked:  # a retry would spend tokens on something no agent can fix
+                    break
+                continue
+            head = self._head(path)
             self._enter_phase(label, ticket, "gates", attempts)
             gcode, gout = self.runner(gate_cmd, path, 900)
             if gcode == 0:
                 outcome = "passed"
                 self.log(label, f"{ticket.key} attempt {attempts}: gates passed")
                 break
-            last_failure = gout[-2000:]
+            problem, last_failure = GATES_FAILED, gout[-2000:]
             gate_failures += 1
             why = gate_failure_summary(gout)
             self.log(label, f"{ticket.key} attempt {attempts}: gates failed" + (f": {why}" if why else ""))
 
+        saved = NOTHING
+        if outcome != "passed":
+            saved = self._save_unfinished(ticket, lane_name, branch, path, head, is_limit=outcome == "quota")
+            if saved in (SAVED, SAVED_WITHOUT_HOOKS):
+                self.log(label, f"{ticket.key}: saved its unfinished work on {branch}")
+                resume_branch = branch
+            elif saved == NOT_SAVED:
+                self.log(label, f"{ticket.key}: git could not save the work; it is still in {path}")
+        save_note = {SAVED_WITHOUT_HOOKS: f" The work is saved on {branch}, without passing the commit hook.",
+                     NOT_SAVED: f" Git could not save the work; copy it from {path} before a retry."}.get(saved, "")
         result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets, resume_branch,
-                                label)
-        self._git(["worktree", "remove", "--force", str(path)], self.root)
+                                label, problem, save_note)
+        if saved != NOT_SAVED:  # never delete the only copy
+            self._git(["worktree", "remove", "--force", str(path)], self.root)
         self._record({"at": now_iso(), "worker": self.worker, "lane": lane_name, "session": slot,
                       "ticket": ticket.key,
                       "kind": ticket.kind, "difficulty": ticket.difficulty, "attempts": attempts,
@@ -423,30 +510,48 @@ class Dispatcher:
         return (f"{ticket.key}: {subject}\n\nAgent-Lane: {lane_name}\n"
                 f"Agent-Kind: {ticket.kind}\nAgent-Worker: {self.worker}")
 
-    def _save_unfinished(self, ticket: Ticket, lane_name: str, branch: str, path: Path) -> bool:
-        """Commits whatever the lane wrote before its limit hit, and pushes it, so the next lane can
-        continue instead of starting over. False when the lane changed nothing."""
-        self._git(["add", "-A"], path)
-        if self._git(["diff", "--cached", "--quiet"], path)[0] == 0:
-            return False
-        subject = f"unfinished, {lane_name} hit its usage limit"
-        self._git(["commit", "-q", "-m", self._commit_message(ticket, lane_name, subject)], path)
-        if self.has_remote:
-            self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
-        return True
+    def _resume_ref(self, branch: str) -> str:
+        """Where to continue `branch` from: the local copy if it is at least as new as the remote one
+        (work the commit hook refused is never pushed), else the remote one. "" if it is not here."""
+        if not branch:
+            return ""
+        refs = [branch] + ([self._ref(branch)] if self.has_remote else [])
+        found = [ref for ref in refs if self._git(["rev-parse", "--verify", "--quiet", ref], self.root)[0] == 0]
+        if len(found) == 2 and self._git(["merge-base", "--is-ancestor", found[1], found[0]], self.root)[0] != 0:
+            return found[1]
+        return found[0] if found else ""
+
+    def _save_unfinished(self, ticket: Ticket, lane_name: str, branch: str, path: Path, head: str,
+                         is_limit: bool) -> str:
+        """Commits work that is not ready, so it is never lost with the worktree. After a usage limit it
+        is also pushed, so the next lane can continue it. Work the commit hook refuses stays local: the
+        hook may be there to keep secrets in."""
+        self._stage_work(path, branch, head)
+        if not self._is_staged_different(path):
+            return NOTHING
+        subject = f"unfinished, {lane_name} hit its usage limit" if is_limit else "unfinished, needs a person"
+        message = self._commit_message(ticket, lane_name, subject)
+        if not self._commit(path, branch, head, message):
+            if is_limit and self.has_remote:
+                self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
+            return SAVED
+        code, _ = self._git([*self._identity(path), "commit", "-q", "--no-verify", "--no-gpg-sign",
+                             "-m", f"{message}\n{HOOKS_SKIPPED}"], path)
+        return SAVED_WITHOUT_HOOKS if code == 0 else NOT_SAVED
 
     def _hand_off(self, ticket: Ticket, lane_name: str, branch: str, outcome: str, failure: str,
                   covered: Ticket | None, tickets: list[Ticket], resume_branch: str = "",
-                  label: str = "") -> str:
+                  label: str = "", problem: str = GATES_FAILED, save_note: str = "") -> str:
         label = label or lane_name
         if outcome == "quota":
             note = f"{lane_name} hit its usage limit; back in the queue."
             if resume_branch:
                 note += f" Its unfinished work is on {resume_branch}; the next lane continues it."
+            note += save_note
             self.queue.release(ticket, "todo", note=note, resume_branch=resume_branch)
             return "quota"
         if outcome != "passed":
-            note = f"Gates still failing after retries on {lane_name}. Last output:\n{failure[-1500:]}"
+            note = f"{problem} on {lane_name}.{save_note} Last output:\n{failure[-1500:]}"
             self.queue.release(ticket, "needs_human", note=note, branch=branch, resume_branch="")
             self.log(label, f"{ticket.key} -> needs_human")
             return "needs_human"
