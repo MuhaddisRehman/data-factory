@@ -21,13 +21,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 from collections import defaultdict
 from pathlib import Path
 
 from .config import enabled_lanes, load_config
-from .engine import Dispatcher
-from .model import blockers, lane_may_take, pick_ticket
+from .engine import Dispatcher, read_runs
+from .model import blockers, eligible_lanes, lane_may_take, ready_tickets
 from .queues import make_queue
 from .routing import describe, lane_records
 
@@ -35,10 +34,7 @@ APP_PORT = 8591
 
 
 def _run_history(config: dict) -> list[dict]:
-    path = Path(config["root"]) / ".factory" / "runs.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return read_runs(Path(config["root"]))
 
 
 def cmd_plan(config: dict) -> None:
@@ -46,18 +42,20 @@ def cmd_plan(config: dict) -> None:
     tickets = queue.tickets()
     by_key = {t.key: t for t in tickets}
     lanes = enabled_lanes(config)
+    is_alone = config.get("queue") != "jira" and config.get("push_before_approval") is not True
     print(f"worker: {config.get('worker')}   lanes: {', '.join(lanes) or 'none enabled'}\n")
     for name, lane in lanes.items():
-        pick = pick_ticket(tickets, name, lane)
+        pick = next(iter(ready_tickets(tickets, name, lane, lanes if is_alone else None)), None)
         print(f"  {name:8} -> {pick.key + ': ' + pick.summary if pick else 'nothing ready'}")
     print()
     for t in tickets:
         if t.status != "todo":
             continue
-        reasons = sorted({r for name in (list(lanes) or [""]) for r in blockers(t, by_key, name)})
+        reasons = sorted({r for name in (list(lanes) or [""]) for r in blockers(t, by_key, name, is_alone)})
         print(f"  {t.key:10} {'ready' if not reasons else 'blocked: ' + '; '.join(reasons)}")
-        candidates = [name for name, lane in lanes.items()
-                      if lane_may_take(t, name, lane) and not blockers(t, by_key, name)]
+        names = (eligible_lanes(t, by_key, lanes) if is_alone
+                 else [name for name, lane in lanes.items() if lane_may_take(t, name, lane)])
+        candidates = [name for name in names if not blockers(t, by_key, name, is_alone)]
         if config.get("routing") == "learned" and not t.lane and len(candidates) > 1:
             records = lane_records(_run_history(config), t.kind, t.difficulty)
             print(f"  {'':10} routing ({t.kind}, {t.difficulty}): {describe(candidates, records)}")

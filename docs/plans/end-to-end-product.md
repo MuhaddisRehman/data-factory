@@ -334,11 +334,11 @@ Each "bug" was reproduced in a throwaway project with a fake agent on `chore/com
 | # | What happens | Cause |
 |---|---|---|
 | 1 | *Fixed on `fix/A1-false-ready`.* **Finished work is lost but shown as ready for review** when git has no name and email set | `process` ignores the result of `git commit`, the gates still pass, then the worktree is deleted |
-| 2 | With one AI, a feature's tests ticket never starts, so the feature stays "built" | `blockers`: tests must come from a different lane |
+| 2 | *Fixed on `fix/A1-false-ready`.* With one AI, a feature's tests ticket never starts, so the feature stays "built" | `blockers`: tests must come from a different lane |
 | 3 | A ticket that depends on another never starts | it waits for `done`, which nothing sets for the YAML queue |
-| 4 | Nothing works in a folder with no commit, or whose main branch is not `main` | the branch name is a fixed setting |
-| 5 | A ticket stays "in progress" after the app is killed | no recovery at start, only a manual "put back" |
-| 6 | Programs an agent started keep running after a timeout | `run_cmd` kills only the direct child |
+| 4 | *Fixed on `fix/A1-false-ready`* (a folder with no commit now says what to do; creating it is A2). Nothing works in a folder with no commit, or whose main branch is not `main` | the branch name is a fixed setting |
+| 5 | *Fixed on `fix/A1-false-ready`.* A ticket stays "in progress" after the app is killed | no recovery at start, only a manual "put back" |
+| 6 | *Fixed on `fix/A1-false-ready`* (the Windows part is not tried yet). Programs an agent started keep running after a timeout | `run_cmd` kills only the direct child |
 
 ### Missing from the first version of this plan
 - **Order:** approving and merging must come before multi-ticket plans, because of bug 3.
@@ -374,9 +374,20 @@ Bugs 8-13 were reproduced with fake agents in throwaway projects; bug 14 was fou
 | 9 | *Fixed on `fix/A1-false-ready`.* **An agent that commits its own work is marked as failed** ("no changes") | only uncommitted changes are counted; auto mode makes this likely |
 | 10 | *Fixed on `fix/A1-false-ready`.* Work is lost when the project's own commit hook fails (common in Node projects) | same cause as bug 1 |
 | 11 | *Fixed on `fix/A1-false-ready`.* "Put back" starts from scratch and drops the earlier attempt from the branch | `worktree add -B` resets the branch to main |
-| 12 | With only Claude on its default settings, "easy" tickets never start | `takes: [hard, medium]` |
+| 12 | *Fixed on `fix/A1-false-ready`.* With only Claude on its default settings, "easy" tickets never start | `takes: [hard, medium]` |
 | 13 | *Fixed on `fix/A1-false-ready`.* Work is pushed to the project's GitHub before anyone approves it; with `gh` a pull request is opened too | `_hand_off` pushes when a remote exists, and `remote: origin` is the default |
 | 14 | The installed app could not run its checks | `{python}` means `sys.executable`, which is Handoff itself once packaged |
+
+**Found by using the app and auditing it (2026-12-17), fixed on `fix/A1-false-ready`:**
+- The card said "Ready" for any AI that was on. Now "Ready" means it passed its test with the command it
+  has now; an AI that is not installed, signed out or missing its model says so, cannot be turned on
+  and is not offered for drafting.
+- A signed-out or missing AI used up every ticket as "changed no files". The ticket now goes back.
+- Unknown costs were shown as $0.00, runs cut short as failures, and "cheapest" without any data.
+- A lock or a half-written log line left by a crash blocked the app, which then said "not reachable".
+- A full review pile looked like "Waiting for a ticket". A refused GitHub choice stayed selected.
+- Quitting left agents running. Quit and "Stop now" end them and save their work.
+- Still open: the `local` lane's command in `factory.yaml` names no provider, so Codex refuses it.
 
 **Design gaps, with the choice made:**
 - **Approve in a team project.** Merging into main is wrong where a team reviews code. For a project

@@ -198,7 +198,8 @@ take goes to the lane with the lowest **expected cost per finished ticket** of t
 3. A lane without a known cost is scored at the typical cost of the others, so it is judged on
    its pass rate alone.
 
-Rules always win over routing: `takes`, a ticket's own `lane:`, and "tests by a different lane".
+Rules win over routing: a ticket's own `lane:` always, and `takes` and "tests by a different lane" whenever
+another lane can do it. With only one AI on, it does everything, and the review note says who wrote the tests.
 Busy lanes and lanes resting after a usage limit are left out, so a ticket never waits for a lane
 that is not free. `data-factory plan` shows the numbers behind each choice, and the run log shows
 each decision, for example:

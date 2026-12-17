@@ -41,6 +41,8 @@
       <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>
       Stop
     </button>
+    <button type="button" class="button app-only" id="stop-now" hidden
+      title="Ends the AIs at work. What they did is saved and their tickets go back in the queue.">Stop now</button>
     <button type="button" class="button app-only" id="new-ticket-button">
       <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       New ticket <kbd>N</kbd>
@@ -344,7 +346,7 @@
         <textarea name="acceptance" rows="4" placeholder="an empty frame gives {}"></textarea></label>
       <label class="check" id="nt-with-tests-row">
         <input type="checkbox" name="with_tests" checked>
-        <span><strong>Also create a tests ticket</strong><small>A different AI writes its tests once this is built.</small></span>
+        <span><strong>Also create a tests ticket</strong><small id="nt-tests-by">Another AI writes its tests once this is built.</small></span>
       </label>
       <label class="field" id="nt-test-files">Test files <span class="field-note">comma separated</span>
         <input name="test_files" autocomplete="off" placeholder="tests/test_uniques.py"></label>

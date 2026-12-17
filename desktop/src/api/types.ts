@@ -58,6 +58,7 @@ export type EngineEventKind =
     | "failed"
     | "gates"
     | "limit"
+    | "unavailable"
     | "needs_human"
     | "no_changes"
     | "note"

@@ -17,12 +17,32 @@ from pathlib import Path
 from typing import Any
 
 from ..config import enabled_lanes, load_config, save_lane_enabled, stack_profile
-from ..engine import Dispatcher, docker_command, no_push_environment, run_cmd, session_count
-from ..model import ACTIVE, Ticket, blockers, lane_may_take, matches_limit
+from ..engine import (
+    CUT_SHORT,
+    Dispatcher,
+    docker_command,
+    find_main_branch,
+    no_push_environment,
+    read_runs,
+    run_cmd,
+    session_count,
+    stop_commands,
+)
+from ..model import ACTIVE, Ticket, blockers, eligible_lanes, lane_may_take
 from ..queues import YamlQueue, make_queue
 from ..routing import LaneRecord, expected_cost_per_success, lane_records
-from ..setup import SetupJobs, add_shortcut, ensure_local_settings, save_publishing, setup_view
-from ..usage import limit_text
+from ..setup import (
+    SetupJobs,
+    add_shortcut,
+    ensure_local_settings,
+    explain_failure,
+    missing_program,
+    output_tail,
+    read_tests,
+    save_publishing,
+    setup_view,
+    tool_view,
+)
 from .drafting import (
     DRAFT_FILE,
     DRAFT_INSTRUCTION,
@@ -38,6 +58,8 @@ LOG_LINES_KEPT = 400
 RECENT_RUNS_SHOWN = 60
 PASSING_OUTCOMES = ("review", "built")
 DRAFT_TIMEOUT_SECONDS = 600
+TOOL_CHECK_SECONDS = 300.0  # how old what we know about the AIs (signed in or not) may get
+CLOSE_WAIT_SECONDS = 15.0  # for saving the work of agents that are ended when Handoff closes
 
 
 class Controller:
@@ -56,6 +78,10 @@ class Controller:
         self.setup_jobs = SetupJobs(config)
         self.sending: set[str] = set()  # tickets being approved right now
         self._remote_found: dict[str, bool] = {}  # remote name -> whether git knows it
+        self.tools: dict[str, dict[str, Any]] = {}  # AI -> what the last check found (tool_view)
+        self._tools_checked_at = 0.0
+        self._is_checking_tools = False
+        self.started_at = 0.0
 
     # ------------------------------------------------------------------ log
     def log(self, line: str) -> None:
@@ -74,13 +100,25 @@ class Controller:
     def start(self) -> None:
         with self._lock:
             if self.is_running:
+                if self.is_stopping:
+                    raise RuntimeError("The AIs are still finishing. Press Start again in a moment.")
                 return
-            if not enabled_lanes(self.config):
+            lanes = enabled_lanes(self.config)
+            if not lanes:
                 raise RuntimeError("Turn on at least one AI first.")
+            problems = {name: self._fresh_problem(name) for name in lanes}
+            if all(problems.values()):
+                raise RuntimeError(f"No AI can work yet. {' '.join(problems.values())}")
+            if run_cmd(["git", "rev-parse", "--verify", "--quiet", "HEAD"], self.root, 30)[0] != 0:
+                raise RuntimeError(
+                    "This project has no saved version in git yet. Make its first commit, then press Start."
+                )
             previous = self.dispatcher
             self.dispatcher = Dispatcher(self.config, self.queue, log=self.log, rng=self.rng)
             if previous:  # a lane resting from a usage limit is still resting after Stop / Start
                 self.dispatcher.cooldown_until.update(previous.cooldown_until)
+            self.dispatcher.unavailable.update({n: why for n, why in problems.items() if why})
+            self.started_at = time.time()
             self.thread = threading.Thread(target=self._run, daemon=True, name="factory")
             self.thread.start()
             self.note("", "started")
@@ -98,11 +136,25 @@ class Controller:
             self.dispatcher._wake_all()
             self.note("", "stopping after the current work finishes")
 
+    @property
+    def is_stopping(self) -> bool:
+        return bool(self.dispatcher and self.is_running and self.dispatcher.stop.is_set())
+
+    def stop_now(self) -> None:
+        """Ends the agents at work. What they did is saved and their tickets go back in the queue."""
+        if self.dispatcher and self.is_running and not self.dispatcher.halted.is_set():
+            self.note("", "stopping now; unfinished work is saved")
+            self.dispatcher.halt()
+
     def set_lane_enabled(self, name: str, is_enabled: bool) -> None:
         if name not in self.config.get("lanes", {}):
             raise ValueError(f"Unknown AI {name}")
         if self.is_running:
             raise RuntimeError("Stop the factory before turning AIs on or off.")
+        if is_enabled:
+            self._check_tool(name)
+            if problem := self.lane_problem(name)[1]:
+                raise RuntimeError(problem)
         self.config["lanes"][name]["enabled"] = bool(is_enabled)
         save_lane_enabled(self.root, name, bool(is_enabled))
 
@@ -115,7 +167,60 @@ class Controller:
             save_publishing(self.config, is_pushing=False)
 
     def setup(self) -> dict[str, Any]:
-        return setup_view(self.config)
+        view = setup_view(self.config)
+        self._remote_found.clear()
+        self._remember_tools({tool["name"]: tool for tool in view["tools"]})
+        return view
+
+    def _remember_tools(self, tools: dict[str, dict[str, Any]]) -> None:
+        self.tools.update(tools)
+        self._tools_checked_at = time.monotonic()
+        if self.dispatcher:  # an AI that was just fixed may take tickets again
+            for name, tool in tools.items():
+                if not tool["problem"] and self.dispatcher.unavailable.pop(name, ""):
+                    self.dispatcher._wake_all()
+
+    def _check_tools_in_background(self) -> None:
+        """Asking each tool whether it is signed in takes seconds, so the page never waits for it."""
+        is_fresh = time.monotonic() - self._tools_checked_at < TOOL_CHECK_SECONDS
+        if self._is_checking_tools or (self.tools and is_fresh):
+            return
+        self._is_checking_tools = True
+
+        def check() -> None:
+            try:
+                tests = read_tests(self.root)
+                lanes = dict(self.config.get("lanes") or {})
+                tools = {n: tool_view(self.root, n, lane, tests) for n, lane in lanes.items()}
+                self.tools.update(tools)  # a running AI that failed is only let back in by Set up
+                self._tools_checked_at = time.monotonic()
+            finally:
+                self._is_checking_tools = False
+
+        threading.Thread(target=check, daemon=True, name="check-tools").start()
+
+    def _check_tool(self, name: str) -> None:
+        lane = self.config["lanes"][name]
+        self.tools[name] = tool_view(self.root, name, lane, read_tests(self.root))
+
+    def _fresh_problem(self, name: str) -> str:
+        """A known problem is checked again: the person may have just fixed it outside the app."""
+        if self.lane_problem(name)[0]:
+            self._check_tool(name)
+        return self.lane_problem(name)[1]
+
+    def lane_problem(self, name: str) -> tuple[str, str]:
+        """Why this AI cannot work, short and in full, or two empty strings."""
+        missing = missing_program(name, self.config["lanes"][name])  # quick, so always asked again
+        if missing:
+            return "Not installed", missing
+        found = self.dispatcher.unavailable.get(name) if self.dispatcher and self.is_running else ""
+        if found:
+            return found.removeprefix("is ").capitalize(), f"{name} {found}."
+        known = self.tools.get(name) or {}
+        if known.get("problem") == "Not installed":  # it has been installed since
+            return "", ""
+        return known.get("problem", ""), known.get("problem_detail", "")
 
     def set_publishing(self, is_pushing: bool) -> None:
         if self.is_running:
@@ -126,8 +231,12 @@ class Controller:
         add_shortcut(self.root)
 
     def close(self) -> None:
-        self.stop()
+        """Ends everything Handoff started: no agent keeps working, or spending, without it."""
+        self.stop_now()
         self.setup_jobs.close()
+        if self.thread:
+            self.thread.join(CLOSE_WAIT_SECONDS)
+        stop_commands()
 
     # ------------------------------------------------------------------ views
     def lanes_view(self) -> list[dict[str, Any]]:
@@ -135,6 +244,7 @@ class Controller:
         by_key = {t.key: t for t in tickets}
         worker = self.config.get("worker", "")
         now = time.monotonic()
+        self._check_tools_in_background()
         cooldowns = self.dispatcher.cooldown_until if self.dispatcher else {}
         session_work = dict(self.dispatcher.session_work) if self.dispatcher else {}
         phases = dict(self.dispatcher.session_phase) if self.dispatcher else {}
@@ -160,9 +270,16 @@ class Controller:
                 state = "resting"
             else:
                 state = "waiting" if self.is_running else "stopped"
+            problem, problem_detail = self.lane_problem(name)
+            is_pile_full = bool(self.dispatcher and self.dispatcher.is_review_pile_full)
             out.append(
                 {
                     "name": name,
+                    "problem": problem,
+                    "problem_detail": problem_detail,
+                    "is_tested": bool(self.tools.get(name, {}).get("is_tested")) and not problem,
+                    "is_checked": name in self.tools,
+                    "is_waiting_for_review": state == "waiting" and is_pile_full,
                     "is_enabled": bool(lane.get("enabled")),
                     "takes": lane.get("takes") or [],
                     "state": state,
@@ -215,44 +332,61 @@ class Controller:
     def board(self) -> list[dict[str, Any]]:
         tickets = self._tickets()
         by_key = {t.key: t for t in tickets}
-        lanes = enabled_lanes(self.config)
+        enabled = enabled_lanes(self.config)
+        lanes = {name: lane for name, lane in enabled.items() if not self.lane_problem(name)[0]}
+        is_alone = (
+            self.config.get("queue") != "jira" and self.config.get("push_before_approval") is not True
+        )
         rows = []
         for ticket in tickets:
             row = {**ticket.to_dict(), "status": ticket.status}
             if ticket.status == "todo":
-                takers = [name for name, lane in lanes.items() if lane_may_take(ticket, name, lane)]
-                per_lane = [blockers(ticket, by_key, name) for name in takers]
+                takers = (
+                    eligible_lanes(ticket, by_key, lanes)
+                    if is_alone
+                    else [name for name, lane in lanes.items() if lane_may_take(ticket, name, lane)]
+                )
+                per_lane = [blockers(ticket, by_key, name, is_alone) for name in takers]
                 reasons = (
                     [] if not all(per_lane) else sorted({r for found in per_lane for r in found})
                 )
                 if not takers:
-                    reasons.append(f"no AI that is on takes {ticket.difficulty} tickets")
+                    reasons.append(self._why_nobody(ticket, lanes))
                 row["blocked"] = reasons
             row["can_approve"] = self._can_approve(ticket)
             rows.append(row)
         return rows
 
-    def _runs(self) -> list[dict[str, Any]]:
-        path = self.root / ".factory" / "runs.jsonl"
-        if not path.exists():
-            return []
-        lines = path.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines if line.strip()]
+    def _why_nobody(self, ticket: Ticket, lanes: dict[str, Any]) -> str:
+        if ticket.lane:
+            if ticket.lane not in (self.config.get("lanes") or {}):
+                return f"it is set for {ticket.lane}, which this project does not have"
+            problem = self.lane_problem(ticket.lane)[0].lower()
+            return f"it is set for {ticket.lane}, which is {problem or 'off'}"
+        if not lanes:
+            return "no AI is on and able to work"
+        return f"no AI that is on takes {ticket.difficulty} tickets"
 
     def history(self) -> dict[str, Any]:
         """Per lane totals, the routing scorecard per kind of ticket, and the latest runs."""
-        runs = self._runs()
+        runs = read_runs(self.root)
         per_lane: dict[str, dict[str, Any]] = {}
         for row in runs:
             lane = per_lane.setdefault(
-                row["lane"], {"lane": row["lane"], "runs": 0, "passed": 0, "limits": 0, "cost": 0.0}
+                row["lane"], {"lane": row["lane"], "runs": 0, "passed": 0, "limits": 0,
+                              "cost": 0.0, "unknown_costs": 0, "judged": 0}
             )
             lane["runs"] += 1
             lane["passed"] += row["outcome"] in PASSING_OUTCOMES
+            lane["judged"] += row["outcome"] not in CUT_SHORT  # a run cut short neither passed nor failed
             lane["limits"] += row["outcome"] == "quota"
             lane["cost"] += row.get("cost_usd") or 0.0
+            lane["unknown_costs"] += row.get("cost_usd") is None  # not free: the tool did not say
         for lane in per_lane.values():
-            lane["cost_per_pass"] = lane["cost"] / lane["passed"] if lane["passed"] else None
+            if lane["unknown_costs"] == lane["runs"]:
+                lane["cost"] = None
+            is_known = lane["passed"] and not lane["unknown_costs"]
+            lane["cost_per_pass"] = lane["cost"] / lane["passed"] if is_known else None
         scorecard = []
         lanes = list((self.config.get("lanes") or {}).keys())
         for kind, difficulty in sorted({(r["kind"], r["difficulty"]) for r in runs}):
@@ -283,6 +417,8 @@ class Controller:
     def state(self) -> dict[str, Any]:
         return {
             "is_running": self.is_running,
+            "is_stopping": self.is_stopping,
+            "started_at": self.started_at if self.is_running else 0,
             "project": self.root.name,
             "lanes": self.lanes_view(),
             "board": self.board(),
@@ -358,6 +494,8 @@ class Controller:
         lane = (self.config.get("lanes") or {}).get(lane_name)
         if not lane:
             raise ValueError(f"Unknown AI {lane_name}")
+        if problem := self._fresh_problem(lane_name):
+            raise RuntimeError(f"{problem} Pick another AI, or fill the ticket in yourself.")
         draft_id = f"d{int(time.time() * 1000)}"
         self.drafts[draft_id] = {
             "state": "working",
@@ -379,7 +517,9 @@ class Controller:
         """A throwaway worktree of main, so the AI can read the code; its edits are discarded."""
         worktrees = (self.root / self.config.get("worktrees_dir", "../worktrees")).resolve()
         folder = worktrees / f"draft-{draft_id}"
-        main = self.config.get("main_branch", "main")
+        main = find_main_branch(
+            self.root, self.config.get("main_branch", "main"), str(self.config.get("remote", "origin"))
+        )
         result: dict[str, Any] = {"state": "failed"}
         self.drafting_lanes.add(name)
         self.note(name, f"drafting a {template['name'].lower()} ticket")
@@ -406,20 +546,18 @@ class Controller:
             written = task_dir / DRAFT_FILE
             data = find_json(written.read_text(encoding="utf-8")) if written.is_file() else None
             data = data or find_json(reply_text(out))
-            if data:
+            if data and str(data.get("summary") or "").strip():
                 result = {
                     "state": "done",
                     "ticket": draft_to_form(data, template),
                     "message": f"{name} drafted it. Check it, change anything, then create it.",
                 }
-            elif matches_limit(
-                limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []
-            ):
-                result["message"] = f"{name} hit its usage limit. Try another AI."
-            else:
+            elif reason := explain_failure(code, out, lane):
                 result["message"] = (
-                    f"{name} did not write a ticket. Last output: {out.strip()[-300:]}"
+                    f"{name} did not write a ticket. {reason} Pick another AI, or fill it in yourself."
                 )
+            else:
+                result["message"] = f"{name} did not write a ticket. Last output: {output_tail(out)}"
         except Exception as exc:
             result["message"] = str(exc)
         finally:

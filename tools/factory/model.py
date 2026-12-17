@@ -47,6 +47,8 @@ RETRY_NOTE = ("An earlier attempt at this ticket ({lane}) is already in your fil
               "Continue from it and fix what is wrong, do not start over.")
 RESUME_NOTE = ("Another lane ({lane}) started this ticket and hit its usage limit. Its unfinished work "
                "is already in your files: continue it, do not start over.")
+CUT_OFF_NOTE = ("An earlier session ({lane}) started this ticket and was stopped before it finished. Its "
+                "unfinished work is already in your files: continue it, do not start over.")
 
 
 def branch_name(ticket: Ticket, lane: str) -> str:
@@ -66,12 +68,28 @@ def lane_may_take(ticket: Ticket, lane_name: str, lane: dict[str, Any]) -> bool:
     return ticket.difficulty in (lane.get("takes") or [])
 
 
+def eligible_lanes(ticket: Ticket, by_key: dict[str, Ticket], lanes: dict[str, dict[str, Any]]) -> list[str]:
+    """Which of `lanes` (the AIs that are on and working) may do this ticket. `takes` and "tests are
+    written by another AI" are preferences: when they leave nobody, the ticket goes to whoever is
+    there instead of waiting forever. A ticket's own `lane:` is always kept."""
+    names = [name for name, lane in lanes.items() if lane_may_take(ticket, name, lane)]
+    if not names and not ticket.lane:
+        names = list(lanes)
+    covered = by_key.get(ticket.covers) if ticket.covers else None
+    if covered and covered.built_lane and not ticket.lane:
+        others = [name for name in names if name != covered.built_lane]
+        names = others or [name for name in lanes if name != covered.built_lane] or names
+    return names
+
+
 def files_overlap(a: Ticket, b: Ticket) -> bool:
     return bool(set(a.files) & set(b.files))
 
 
-def blockers(ticket: Ticket, by_key: dict[str, Ticket], lane_name: str) -> list[str]:
-    """Reasons this ticket cannot start on this lane right now. Empty list = ready."""
+def blockers(ticket: Ticket, by_key: dict[str, Ticket], lane_name: str,
+             can_test_own_work: bool = False) -> list[str]:
+    """Reasons this ticket cannot start on this lane right now. Empty list = ready.
+    `can_test_own_work`: eligible_lanes already decided that no other AI can write these tests."""
     reasons = []
     for dep in ticket.depends_on:
         if dep not in by_key:
@@ -84,7 +102,7 @@ def blockers(ticket: Ticket, by_key: dict[str, Ticket], lane_name: str) -> list[
             reasons.append(f"covers unknown {ticket.covers}")
         elif covered.status != "built":
             reasons.append(f"waiting for {ticket.covers} to be built")
-        elif covered.built_lane == lane_name:
+        elif covered.built_lane == lane_name and not can_test_own_work:
             reasons.append(f"{ticket.covers} was built by {lane_name}; tests need a different vendor")
     for other in by_key.values():
         if other.key != ticket.key and other.status == ACTIVE and files_overlap(ticket, other):
@@ -92,9 +110,15 @@ def blockers(ticket: Ticket, by_key: dict[str, Ticket], lane_name: str) -> list[
     return reasons
 
 
-def ready_tickets(tickets: list[Ticket], lane_name: str, lane: dict[str, Any]) -> list[Ticket]:
-    """Every ticket this lane could start now, in queue order (queue order = priority)."""
+def ready_tickets(tickets: list[Ticket], lane_name: str, lane: dict[str, Any],
+                  lanes: dict[str, dict[str, Any]] | None = None) -> list[Ticket]:
+    """Every ticket this lane could start now, in queue order (queue order = priority). `lanes` are all
+    the lanes that can work; without it only this lane's own `takes` counts."""
     by_key = {t.key: t for t in tickets}
+    if lanes is not None:
+        return [ticket for ticket in tickets
+                if ticket.status == "todo" and lane_name in eligible_lanes(ticket, by_key, lanes)
+                and not blockers(ticket, by_key, lane_name, can_test_own_work=True)]
     return [ticket for ticket in tickets
             if ticket.status == "todo" and lane_may_take(ticket, lane_name, lane)
             and not blockers(ticket, by_key, lane_name)]
@@ -125,7 +149,8 @@ def covering_ticket(built: Ticket, tickets: list[Ticket]) -> Ticket | None:
 
 
 def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: str = "",
-                 tests_dir: str = "tests/", resumed_from: str = "", is_retry: bool = False) -> str:
+                 tests_dir: str = "tests/", resumed_from: str = "", is_retry: bool = False,
+                 is_cut_off: bool = False) -> str:
     lines = [
         f"# Ticket {ticket.key}: {ticket.summary}",
         "",
@@ -140,7 +165,7 @@ def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: st
     else:
         lines.append(f"Do not edit anything in {tests_dir}.")
     if resumed_from:
-        lines += ["", (RETRY_NOTE if is_retry else RESUME_NOTE).format(lane=resumed_from)]
+        lines += ["", (RETRY_NOTE if is_retry else CUT_OFF_NOTE if is_cut_off else RESUME_NOTE).format(lane=resumed_from)]
     if ticket.files:
         lines += ["", "Files:"] + [f"- {f}" for f in ticket.files]
     if ticket.acceptance:

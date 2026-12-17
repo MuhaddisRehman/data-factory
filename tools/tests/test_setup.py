@@ -173,6 +173,7 @@ class TestRun(SetupCase):
         (self.tools / "limited").touch()
         self.jobs.test("claude")
         self.assertIn("usage limit", self.finished("claude")["message"])
+        self.assertIsNone(self.tool("claude")["test"])  # it was not tested, so it did not fail either
 
     def test_an_empty_or_broken_file_is_not_a_pass(self):
         self.assertFalse(setup.is_adding_function(""))

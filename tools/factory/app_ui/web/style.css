@@ -717,7 +717,7 @@ body[data-view="control"] .main { overflow: hidden; }
 /* ================================================================== control room */
 .control {
   height: 100%;
-  grid-template-columns: 272px minmax(0, 1fr) 328px;
+  grid-template-columns: clamp(13rem, 19vw, 20rem) minmax(0, 1fr) clamp(15rem, 22vw, 24rem);
   gap: 0;
 }
 
@@ -785,6 +785,10 @@ body[data-view="control"] .main { overflow: hidden; }
 .s-drafting .state-dot { --dot: var(--info); background: var(--info); animation: dot-pulse 1.6s infinite; }
 .s-resting .state-dot { background: var(--amber-fill); }
 .s-resting .lane-state { color: var(--amber); font-weight: 600; }
+.lane-card.is-broken { border-color: var(--bad-border); }
+.is-broken .state-dot { background: var(--bad); }
+.is-broken .lane-state { color: var(--bad); font-weight: 600; }
+.is-broken .button { margin-top: 8px; }
 .s-off .state-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
 
 .avatar {
@@ -885,14 +889,16 @@ body[data-view="control"] .main { overflow: hidden; }
 .board {
   flex: 1;
   min-height: 0;
+  /* As many columns side by side as fit at a readable width; the rest wrap to the next row. */
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(196px, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+  grid-auto-rows: minmax(min-content, 1fr);
   gap: 10px;
   padding: 12px;
-  overflow-x: auto;
+  overflow-y: auto;
 }
 .kanban-column {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -931,7 +937,7 @@ body[data-view="control"] .main { overflow: hidden; }
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
-.kanban-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 10px; }
+.kanban-body { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 10px; }
 .column-empty {
   padding: 18px 10px;
   border: 1px dashed var(--border-strong);
@@ -1418,16 +1424,14 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
   .progress.indeterminate::after { left: 0; width: 100%; opacity: 0.6; }
 }
 
-/* ================================================================== responsive */
-@media (max-width: 1360px) {
-  .control { grid-template-columns: 248px minmax(0, 1fr) 300px; }
-}
+.ticket .button { max-width: 100%; height: auto; min-height: 26px; white-space: normal; text-align: center; }
 
+/* ================================================================== responsive */
 @media (max-width: 1200px) {
   body[data-view="control"] .main { overflow: auto; }
   .control {
     height: auto;
-    grid-template-columns: 248px minmax(0, 1fr);
+    grid-template-columns: clamp(13rem, 19vw, 20rem) minmax(0, 1fr);
     grid-template-rows: calc(100vh - var(--topbar-height)) 380px;
   }
   .activity-panel { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); }
@@ -1454,8 +1458,7 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
   .control { grid-template-columns: 1fr; grid-template-rows: auto; }
   .lanes-panel, .pipeline-panel, .activity-panel { border: 0; border-bottom: 1px solid var(--border); grid-column: auto; }
   .lanes { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
-  .board { grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
-  .kanban-body { max-height: none; overflow: visible; }
+  .board { overflow: visible; }
   .activity-panel .panel-scroll, .console { max-height: 420px; }
   .pipeline-summary { display: none; }
   .landing-inner { padding: 32px 18px 48px; }

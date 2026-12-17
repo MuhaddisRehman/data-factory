@@ -232,6 +232,7 @@ def make_server(
                 actions = {
                     "/api/start": lambda: controller.start(),
                     "/api/stop": lambda: controller.stop(),
+                    "/api/stop-now": lambda: controller.stop_now(),
                     "/api/lanes/enabled": lambda: controller.set_lane_enabled(
                         str(body["name"]), bool(body["is_enabled"])
                     ),

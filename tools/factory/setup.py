@@ -26,7 +26,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import LOCAL_FILE, save_setting
-from .engine import docker_command, run_cmd
+from .engine import (
+    SIGNED_OUT_PATTERN,
+    docker_command,
+    end_process_tree,
+    run_cmd,
+    why_unavailable,
+)
 from .model import matches_limit
 from .usage import limit_text
 
@@ -39,11 +45,6 @@ PUSH_REMOTE = "origin"
 TEST_PROMPT = (
     "Create a file named hello.py in the current folder. It must contain one Python function, "
     "add(a, b), that returns a + b. Do nothing else."
-)
-SIGNED_OUT_PATTERN = re.compile(
-    r"not logged in|please sign in|sign in to|log ?in required|authentication required|"
-    r"invalid authentication|please run /login|401 unauthorized|\"loggedIn\": false",
-    re.IGNORECASE,
 )
 # Terminal links and colours that the tools print around the sign-in address.
 ESCAPES_PATTERN = re.compile(r"\x1b\]8;;.*?(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]", re.DOTALL)
@@ -150,9 +151,13 @@ def read_tests(root: Path) -> dict[str, Any]:
         return {}
 
 
-def save_test(root: Path, lane_name: str, is_passed: bool) -> None:
+def save_test(root: Path, lane_name: str, is_passed: bool, command: list[str]) -> None:
     results = read_tests(root)
-    results[lane_name] = {"is_passed": is_passed, "at": time.strftime("%Y-%m-%d %H:%M")}
+    results[lane_name] = {
+        "is_passed": is_passed,
+        "at": time.strftime("%Y-%m-%d %H:%M"),
+        "command": command,
+    }
     path = root / TESTS_FILE
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(results, indent=2), encoding="utf-8")
@@ -168,27 +173,79 @@ def sign_in_state(tool: Tool | None, root: Path) -> str:
     return "yes" if code == 0 else "unknown"
 
 
-def tool_view(root: Path, lane_name: str, lane: dict[str, Any], tests: dict[str, Any]) -> dict:
+def is_tested_command(lane: dict[str, Any], test: dict[str, Any] | None) -> bool:
+    """Whether the last test ran the command this AI has now. Older results did not record it."""
+    return bool(test) and test.get("command", lane["command"]) == lane["command"]
+
+
+def missing_program(lane_name: str, lane: dict[str, Any]) -> str:
+    """What is not installed, in words for the person, or "". Quick: it starts nothing."""
     tool = CATALOG.get(lane_name)
+    label = tool.label if tool else lane_name
     is_docker = lane.get("isolation") == "docker"
     binary = "docker" if is_docker else lane["command"][0]
-    is_installed = bool(shutil.which(binary))
-    if lane_name == "local":
-        is_installed = is_installed and bool(shutil.which("ollama"))
-    can_check = is_installed and not is_docker
+    if not shutil.which(binary):
+        needs = {"docker": "Docker", "codex": "Codex"}.get(Path(binary).name, "")
+        if needs and needs != label:
+            return f"{label} needs {needs}, which isn't installed."
+        return f"{label} isn't installed on this computer."
+    if uses_ollama(lane) and not shutil.which("ollama"):
+        return f"{label} needs Ollama, which isn't installed."
+    return ""
+
+
+def uses_ollama(lane: dict[str, Any]) -> bool:
+    return "--oss" in lane["command"] and "lmstudio" not in lane["command"]
+
+
+def local_model_problem(root: Path, lane: dict[str, Any]) -> tuple[str, str]:
+    """Whether Ollama runs and has the model this AI names."""
+    code, out = run_cmd(["ollama", "list"], root, STATUS_TIMEOUT_SECONDS)
+    if code != 0:
+        return "Not running", "Ollama is installed but not running. Open it, then check again."
+    command = lane["command"]
+    model = command[command.index("-m") + 1] if "-m" in command[:-1] else ""
+    names = {line.split()[0] for line in out.splitlines() if line.strip()}
+    if model and not names & {model, f"{model}:latest"}:
+        return "Model missing", f"Ollama doesn't have the model {model} yet."
+    return "", ""
+
+
+def tool_view(root: Path, lane_name: str, lane: dict[str, Any], tests: dict[str, Any]) -> dict:
+    """What is known about one AI. `problem` is why it cannot work ("" when nothing is known to be
+    wrong) and `is_tested` whether it has proved that it works."""
+    tool = CATALOG.get(lane_name)
+    is_docker = lane.get("isolation") == "docker"
+    detail = missing_program(lane_name, lane)
+    is_installed = not detail
+    problem = "" if is_installed else "Not installed"
+    # only ask the tool that this AI really runs: a custom command may use a known name
+    runs_tool = bool(tool and tool.status) and Path(lane["command"][0]).stem == tool.status[0]
+    signed_in = sign_in_state(tool, root) if is_installed and not is_docker and runs_tool else "unknown"
+    if signed_in == "no":
+        problem = "Not signed in"
+        detail = f"{tool.label if tool else lane_name} isn't signed in."
+    elif is_installed and not is_docker and uses_ollama(lane):
+        problem, detail = local_model_problem(root, lane)
+    test = tests.get(lane_name)
+    if not is_tested_command(lane, test):
+        test = None
     return {
+        "problem": problem,
+        "problem_detail": detail,
+        "is_tested": bool(test and test.get("is_passed")) and not problem,
         "name": lane_name,
         "label": tool.label if tool else lane_name,
         "plan": tool.plan if tool else "Your own command",
         "help_url": tool.help_url if tool else "",
         "is_enabled": bool(lane.get("enabled")),
         "is_installed": is_installed,
-        "signed_in": sign_in_state(tool, root) if can_check else "unknown",
+        "signed_in": signed_in,
         "can_install": bool(tool and tool.npm_package and shutil.which("npm")),
         "needs_node": bool(tool and tool.npm_package and not shutil.which("npm")),
         "can_sign_in": bool(tool and tool.sign_in) and not is_docker,
         "can_paste_code": bool(tool and tool.can_paste_code),
-        "test": tests.get(lane_name),
+        "test": test,
     }
 
 
@@ -260,7 +317,7 @@ def stop_process(process: subprocess.Popen) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
     else:
-        process.terminate()
+        end_process_tree(process)  # npm and the tools run behind .cmd files
 
 
 def is_adding_function(source: str) -> bool:
@@ -278,9 +335,27 @@ def is_adding_function(source: str) -> bool:
     )
 
 
-def test_lane(lane_name: str, lane: dict[str, Any]) -> tuple[bool, str]:
+def explain_failure(code: int, output: str, lane: dict[str, Any]) -> str:
+    """Why an AI gave no result, in plain words, or "" when only its output can tell."""
+    if matches_limit(limit_text(output, lane.get("usage_format")), lane.get("limit_patterns") or []):
+        return "It is at its usage limit right now. Try again later."
+    if reason := why_unavailable(code, output, lane.get("usage_format")):
+        return f"It {reason}."
+    if code == 124:
+        return "It took too long to answer."
+    if "No default OSS provider configured" in output:
+        return "Its command does not say which local model program to use (Ollama or LM Studio)."
+    return ""
+
+
+def output_tail(output: str) -> str:
+    return ESCAPES_PATTERN.sub("", output).strip()[-OUTPUT_SHOWN:]
+
+
+def test_lane(lane_name: str, lane: dict[str, Any]) -> tuple[bool | None, str]:
     """Gives the AI one tiny real task in a throwaway folder, with the exact command the factory
-    uses. Returns (passed, message for the person)."""
+    uses. Returns (passed, message for the person). None: it could not be tested now (usage limit,
+    no answer), which says nothing about whether it works."""
     with tempfile.TemporaryDirectory(prefix="handoff-test-") as name:
         folder = Path(name)
         run_cmd(["git", "init", "-q"], folder, STATUS_TIMEOUT_SECONDS)
@@ -291,16 +366,10 @@ def test_lane(lane_name: str, lane: dict[str, Any]) -> tuple[bool, str]:
         written = folder / "hello.py"
         if written.is_file() and is_adding_function(written.read_text(encoding="utf-8")):
             return True, "It wrote the test file correctly."
-    if matches_limit(limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []):
-        return False, "It is at its usage limit right now. Try again later."
-    if SIGNED_OUT_PATTERN.search(out):
-        return False, "It is not signed in."
-    if code == 124:
-        return False, "It took too long to answer."
-    if code == 127:
-        return False, "It is not installed."
-    detail = ESCAPES_PATTERN.sub("", out).strip()[-OUTPUT_SHOWN:]
-    return False, f"It did not write the test file. {detail}".strip()
+    if reason := explain_failure(code, out, lane):
+        is_undecided = code == 124 or "usage limit" in reason
+        return (None if is_undecided else False), reason
+    return False, f"It did not write the test file. {output_tail(out)}".strip()
 
 
 class SetupJobs:
@@ -390,7 +459,8 @@ class SetupJobs:
         def work() -> None:
             try:
                 is_passed, message = test_lane(lane_name, lane)
-                save_test(self.root, lane_name, is_passed)
+                if is_passed is not None:
+                    save_test(self.root, lane_name, is_passed, lane["command"])
             except Exception as exc:  # shown on the card
                 is_passed, message = False, str(exc)
             job.message = message

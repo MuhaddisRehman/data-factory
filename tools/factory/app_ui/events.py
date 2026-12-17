@@ -25,6 +25,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("passed", re.compile(rf"^{KEY} attempt (?P<attempt>\d+): gates passed$")),
     ("failed", re.compile(rf"^{KEY} attempt (?P<attempt>\d+): gates failed(?:: (?P<why>.*))?$")),
     ("no_changes", re.compile(rf"^{KEY} attempt (?P<attempt>\d+): no changes$")),
+    ("unavailable", re.compile(r"^(?P<why>is not (?:installed|signed in)); ")),
     ("limit", re.compile(r"^hit its usage limit; (?P<why>.*)$")),
     ("stopping", re.compile(rf"^{KEY}: stopping, (?P<account>\S+) is resting$")),
     ("saved", re.compile(rf"^{KEY}: saved its unfinished work on (?P<branch>\S+)")),
@@ -39,6 +40,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 APP_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("shop_open", re.compile(r"^started$")),
     ("shop_closing", re.compile(r"^stopping after the current work finishes$")),
+    ("shop_closing", re.compile(r"^stopping now; ")),
     ("shop_stopped", re.compile(r"^factory stopped")),
     ("created", re.compile(r"^created (?P<tickets>.+)$")),
     ("approved", re.compile(rf"^{KEY} approved and sent \((?P<address>.*)\)$")),

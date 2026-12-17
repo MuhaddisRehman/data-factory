@@ -116,7 +116,7 @@ def find_json(text: str) -> dict[str, Any] | None:
             data = json.loads(block)
         except json.JSONDecodeError:
             continue
-        if isinstance(data, dict):
+        if isinstance(data, dict) and "summary" in data:
             return data
     decoder = json.JSONDecoder()
     found = None
@@ -142,7 +142,14 @@ def clean_lines(value: Any) -> list[str]:
 
 def is_safe_path(path: str) -> bool:
     """A repo-relative path that stays inside the repo."""
-    return bool(path) and not path.startswith(("/", "\\")) and ".." not in path.split("/")
+    is_absolute = path.startswith("/") or re.match(r"[A-Za-z]:", path)
+    return bool(path) and not is_absolute and ".." not in path.split("/")
+
+
+def clean_paths(value: Any) -> list[str]:
+    """Safe paths, written with "/": people on Windows may type app\\file.py."""
+    paths = [line.replace("\\", "/") for line in clean_lines(value)]
+    return [path for path in paths if is_safe_path(path)]
 
 
 def draft_to_form(data: dict[str, Any], template: dict[str, Any]) -> dict[str, Any]:
@@ -153,10 +160,10 @@ def draft_to_form(data: dict[str, Any], template: dict[str, Any]) -> dict[str, A
         "kind": template["kind"],
         "summary": str(data.get("summary") or "").strip()[:SUMMARY_MAX_CHARACTERS],
         "difficulty": difficulty if difficulty in DIFFICULTIES else template["difficulty"],
-        "files": [path for path in clean_lines(data.get("files")) if is_safe_path(path)],
+        "files": clean_paths(data.get("files")),
         "acceptance": clean_lines(data.get("acceptance")),
         "with_tests": template["with_tests"],
-        "test_files": [path for path in clean_lines(data.get("test_files")) if is_safe_path(path)],
+        "test_files": clean_paths(data.get("test_files")),
     }
 
 
@@ -178,7 +185,7 @@ def new_tickets(form: dict[str, Any], existing_keys: list[str]) -> list[dict[str
         raise ValueError("A ticket needs a summary.")
     kind = form.get("kind") if form.get("kind") in KINDS else "impl"
     difficulty = form.get("difficulty") if form.get("difficulty") in DIFFICULTIES else "medium"
-    files = [path for path in clean_lines(form.get("files")) if is_safe_path(path)]
+    files = clean_paths(form.get("files"))
     if not files:
         raise ValueError("Name at least one file the ticket touches.")
     key = next_key(existing_keys)
@@ -193,7 +200,7 @@ def new_tickets(form: dict[str, Any], existing_keys: list[str]) -> list[dict[str
     }
     created = [ticket]
     if form.get("with_tests") and kind == "impl":
-        test_files = [path for path in clean_lines(form.get("test_files")) if is_safe_path(path)]
+        test_files = clean_paths(form.get("test_files"))
         if not test_files:
             raise ValueError("Name the test file for the tests ticket, or untick it.")
         created.append(

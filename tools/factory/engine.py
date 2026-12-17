@@ -10,21 +10,26 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from .config import enabled_lanes, stack_profile
 from .model import (
+    ACTIVE,
     Ticket,
     branch_name,
     build_prompt,
     covering_ticket,
+    eligible_lanes,
     gate_failure_summary,
     blockers,
     lane_may_take,
@@ -51,23 +56,148 @@ COMMIT_FAILED = "Git could not commit the change"
 CHECK_FAILURES = (GATES_FAILED, HOOK_REFUSED, COMMIT_FAILED)  # the agent finished, then a check said no
 BLOCKED_PUSH_ADDRESS = "blocked-until-a-person-approves"
 LIMIT_HIT = "hit its usage limit"
+CUT_OFF = "was cut off"  # stopped by a person, signed out, or Handoff was closed
+# The agent did not fail at the ticket: its work is kept and the ticket goes back in the queue.
+QUOTA, STOPPED, UNAVAILABLE = "quota", "stopped", "unavailable"
+CUT_SHORT = (QUOTA, STOPPED, UNAVAILABLE)
+NOT_FOUND = "command not found: "
+KILL_WAIT_SECONDS = 3.0
+HALT_CHECK_SECONDS = 0.3
+SIGNED_OUT_PATTERN = re.compile(
+    r"not logged in|please sign in|sign in to|log ?in required|authentication required|"
+    r"invalid authentication|please run /login|401 unauthorized|\"loggedIn\": false",
+    re.IGNORECASE,
+)
 # what _save_unfinished did with work that is not ready
 NOTHING, SAVED, SAVED_WITHOUT_HOOKS, NOT_SAVED = "nothing", "saved", "saved without hooks", "not saved"
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
+_running: dict[subprocess.Popen, Path] = {}  # agents and checks at work now, and their folders
+_running_lock = threading.Lock()
+
+
+def end_process_tree(process: subprocess.Popen) -> None:
+    """Ends a program and everything it started (a dev server, a test run), not only the program."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        return
+    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal_number)
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(KILL_WAIT_SECONDS)
+
+
+def stop_commands(folders: set[Path] | None = None) -> None:
+    """Ends the agents and checks working in these folders (None: all of them)."""
+    with _running_lock:
+        chosen = [process for process, cwd in _running.items() if folders is None or cwd in folders]
+    for process in chosen:
+        end_process_tree(process)
+
+
 def run_cmd(cmd: list[str], cwd: Path, timeout: int = 1800, env: dict[str, str] | None = None) -> tuple[int, str]:
     """`env` adds to this process's environment."""
     exe = shutil.which(cmd[0]) or cmd[0]  # finds .cmd/.exe shims on Windows
+    # git and gh stay in our own process group, so they can still ask for a key's password
+    has_own_group = cmd[0] not in ("git", "gh")
     try:
-        proc = subprocess.run([exe] + cmd[1:], cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                              stdin=subprocess.DEVNULL,  # codex exec waits on an open stdin
-                              encoding="utf-8", errors="replace", env={**os.environ, **(env or {})})
+        process = subprocess.Popen([exe] + cmd[1:], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, stdin=subprocess.DEVNULL,  # codex exec waits on an open stdin
+                                   encoding="utf-8", errors="replace", env={**os.environ, **(env or {})},
+                                   start_new_session=has_own_group)
     except FileNotFoundError:
-        return 127, f"command not found: {cmd[0]}"
-    except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s"
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+        return 127, f"{NOT_FOUND}{cmd[0]}"
+    if has_own_group:
+        with _running_lock:
+            _running[process] = Path(cwd)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException as exc:
+        if has_own_group:
+            end_process_tree(process)
+        else:
+            process.kill()
+        with suppress(subprocess.TimeoutExpired, ValueError):
+            process.communicate(timeout=KILL_WAIT_SECONDS)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return 124, f"timed out after {timeout}s"
+        raise
+    finally:
+        with _running_lock:
+            _running.pop(process, None)
+    return process.returncode, (stdout or "") + (stderr or "")
+
+
+def why_unavailable(code: int, output: str, usage_format: str | None) -> str:
+    """Why an agent that did nothing could not work at all, or "". Only looks where the tool itself
+    speaks, so an agent writing about sign-in pages is not taken for a signed-out one."""
+    if code == 127 and output.startswith(NOT_FOUND):
+        return "is not installed"
+    if code != 0 and SIGNED_OUT_PATTERN.search(limit_text(output, usage_format)):
+        return "is not signed in"
+    return ""
+
+
+def read_runs(root: Path) -> list[dict[str, Any]]:
+    """The run log. A line cut short by a crash is skipped instead of breaking everything that reads it."""
+    path = root / ".factory" / "runs.jsonl"
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        with suppress(json.JSONDecodeError):
+            row = json.loads(line)
+            if isinstance(row, dict) and {"lane", "kind", "difficulty", "outcome"} <= row.keys():
+                rows.append(row)
+    return rows
+
+
+def find_main_branch(root: Path, wanted: str, remote: str,
+                     runner: Callable[..., tuple[int, str]] = run_cmd) -> str:
+    """The project's main branch: the one in the settings if it exists, else what the remote calls its
+    default, else `master`, else the branch that is open now."""
+    def git(*args: str) -> str:
+        code, out = runner(["git", *args], root, 60)
+        return out.strip() if code == 0 else ""
+
+    def exists(branch: str) -> bool:
+        return any(git("rev-parse", "--verify", "--quiet", ref)
+                   for ref in (f"refs/heads/{branch}", f"refs/remotes/{remote}/{branch}"))
+
+    if exists(wanted):
+        return wanted
+    remote_default = git("symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD").removeprefix(f"{remote}/")
+    for candidate in (remote_default, "master", git("symbolic-ref", "--short", "HEAD")):
+        if candidate and exists(candidate):
+            return candidate
+    return wanted
+
+
+@contextmanager
+def only_dispatcher_here(root: Path) -> Iterator[bool]:
+    """Yields whether no other Handoff process works on this project. The system drops the lock when a
+    process dies, so a crash never leaves it behind."""
+    path = root / ".factory" / "running.lock"
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a+") as file:
+        is_alone = True
+        try:
+            if os.name == "nt":
+                import msvcrt
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            is_alone = False
+            if os.name != "nt":
+                import fcntl
+                with suppress(OSError):
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        yield is_alone
 
 
 def no_push_environment(remotes: list[str]) -> dict[str, str]:
@@ -158,10 +288,18 @@ class Dispatcher:
         # one event per session; set when a ticket is routed to its lane or a session frees up
         self.wake = {name: [threading.Event() for _ in range(n)] for name, n in self.sessions.items()}
         self.stop = threading.Event()
+        self.halted = threading.Event()  # "Stop now": end the agents instead of letting them finish
+        self.active_paths: set[Path] = set()  # worktrees being worked in
+        self.unavailable: dict[str, str] = {}  # lane -> why it cannot work (not installed, signed out)
+        self.staffed = set(self.lanes)  # narrowed by run(only=...); unlike running_lanes it stays put
+        # Other people's AIs are not known here, so with a shared queue `takes` and "another AI writes the
+        # tests" stay strict: the right AI may be on someone else's computer.
+        self.is_alone_on_queue = config.get("queue") != "jira" and config.get("push_before_approval") is not True
+        self.is_review_pile_full = False  # the max_open_agent_prs brake is on
         default_jitter = 2.0 if config.get("queue") == "jira" else 0.0
         self.claim_jitter = default_jitter if claim_jitter is None else claim_jitter
         self.remote = config.get("remote", "origin")
-        self.main = config.get("main_branch", "main")
+        self.main = find_main_branch(self.root, config.get("main_branch", "main"), self.remote, self.runner)
         self.has_remote = self._git(["remote", "get-url", self.remote], self.root)[0] == 0
         # Off: nothing leaves this computer until a person approves it (publish). On, for teams whose
         # computers hand work to each other: agent branches and pull requests go out as soon as they exist.
@@ -177,6 +315,31 @@ class Dispatcher:
 
     def is_resting(self, lane_name: str) -> bool:
         return time.monotonic() < self.rest_until(lane_name)
+
+    def working_lanes(self) -> dict[str, dict[str, Any]]:
+        """The lanes that can do tickets, now or after a rest."""
+        return {name: lane for name, lane in self.lanes.items()
+                if name in self.staffed and name not in self.unavailable}
+
+    def _lanes_for(self, ticket: Ticket, by_key: dict[str, Ticket]) -> list[str]:
+        lanes = self.working_lanes()
+        if self.is_alone_on_queue:
+            return eligible_lanes(ticket, by_key, lanes)
+        return [name for name, lane in lanes.items()
+                if lane_may_take(ticket, name, lane) and not blockers(ticket, by_key, name)]
+
+    def halt(self) -> None:
+        """Stops now: ends the running agents. Their work is saved and their tickets go back."""
+        self.halted.set()
+        self.stop.set()
+        self._wake_all()
+
+        def end_agents() -> None:  # repeated, because one may be starting at this moment
+            while self.active_paths:
+                stop_commands(set(self.active_paths))
+                time.sleep(HALT_CHECK_SECONDS)
+
+        threading.Thread(target=end_agents, daemon=True, name="halt").start()
 
     def _has_free_session(self, lane_name: str) -> bool:
         """Call with the routing lock held."""
@@ -228,6 +391,17 @@ class Dispatcher:
     def _git_remotes(self) -> list[str]:
         code, out = self._git(["remote"], self.root)
         return out.split() if code == 0 else []
+
+    def _base_ref(self, covered: Ticket | None) -> str:
+        """What a ticket starts from and is compared with: main, or the branch of the feature it tests."""
+        branch = covered.branch if covered else self.main
+        found = self._agent_ref(branch) if covered else ""
+        if found:  # the tested feature's branch may exist only on this computer
+            return found
+        ref = self._ref(branch)
+        if ref != branch and self._git(["rev-parse", "--verify", "--quiet", ref], self.root)[0] != 0:
+            return branch  # a main branch that was never pushed
+        return ref
 
     def _ref(self, branch: str) -> str:
         return f"{self.remote}/{branch}" if self.has_remote else branch
@@ -303,14 +477,17 @@ class Dispatcher:
         lane = self.lanes[lane_name]
         if self.is_resting(lane_name):
             return "cooling"
+        if lane_name in self.unavailable:
+            return UNAVAILABLE
         cap = self.config.get("max_open_agent_prs")
         open_prs = self.open_agent_prs() if cap else None
         tickets = self.queue.tickets()
         if cap and open_prs is not None:
             unsent = sum(t.status == "review" and bool(t.ready_commit) and not t.published for t in tickets)
-            if open_prs + unsent >= cap:  # people have enough to look at
+            self.is_review_pile_full = open_prs + unsent >= cap
+            if self.is_review_pile_full:  # people have enough to look at
                 return "pr-cap"
-        ready = ready_tickets(tickets, lane_name, lane)
+        ready = ready_tickets(tickets, lane_name, lane, self.working_lanes() if self.is_alone_on_queue else None)
         ticket = None
         for candidate in ready:
             if candidate.key in self.reserved:  # another session here has it
@@ -364,10 +541,7 @@ class Dispatcher:
 
     # ------------------------------------------------------------------ learned routing
     def _run_history(self) -> list[dict[str, Any]]:
-        path = self.root / ".factory" / "runs.jsonl"
-        if not path.exists():
-            return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return read_runs(self.root)
 
     def _is_routed_here(self, ticket: Ticket, lane_name: str, tickets: list[Ticket]) -> bool:
         """With learned routing, a ticket several free lanes could take goes to the one with the lowest
@@ -379,12 +553,11 @@ class Dispatcher:
         by_key = {t.key: t for t in tickets}
         with self._routing_lock:
             candidates = sorted(
-                name for name, lane in self.lanes.items()
+                name for name in self._lanes_for(ticket, by_key)
                 if name in self.running_lanes
                 and (name == lane_name or self._has_free_session(name))
                 and not self.is_resting(name)
-                and lane_may_take(ticket, name, lane)
-                and not blockers(ticket, by_key, name))
+                and not blockers(ticket, by_key, name, can_test_own_work=True))
             if len(candidates) <= 1:
                 return True
             chosen = self.routes.get(ticket.key)
@@ -398,28 +571,38 @@ class Dispatcher:
             return chosen == lane_name
 
     # ------------------------------------------------------------------ the work
+    def worktree_path(self, ticket: Ticket, lane_name: str) -> Path:
+        root = (self.root / self.config.get("worktrees_dir", "../worktrees")).resolve()
+        return root / f"{ticket.key}-{lane_name}"
+
     def process(self, ticket: Ticket, lane_name: str, lane: dict[str, Any], tickets: list[Ticket],
                 slot: int = 1) -> str:
+        path = self.worktree_path(ticket, lane_name)
+        self.active_paths.add(path)
+        try:
+            return self._process(ticket, lane_name, lane, tickets, slot, path)
+        finally:
+            self.active_paths.discard(path)
+
+    def _process(self, ticket: Ticket, lane_name: str, lane: dict[str, Any], tickets: list[Ticket],
+                 slot: int, path: Path) -> str:
         label = self.label(lane_name, slot)
         by_key = {t.key: t for t in tickets}
         covered = by_key.get(ticket.covers) if ticket.covers else None
-        base_branch = covered.branch if covered else self.main
         # A ticket left unfinished by a lane that hit its limit starts from that lane's work. The gates
-        # still compare against base_branch, so the unfinished commit is checked like any other.
+        # still compare against the base, so the unfinished commit is checked like any other.
         branch = branch_name(ticket, lane_name)
-        wt_root = (self.root / self.config.get("worktrees_dir", "../worktrees")).resolve()
-        path = wt_root / f"{ticket.key}-{lane_name}"
         started = time.monotonic()
 
         if self.has_remote:
             self._git(["fetch", self.remote], self.root)
         # the tested feature's branch may exist only on this computer
-        base_ref = (self._agent_ref(base_branch) if covered else "") or self._ref(base_branch)
+        base_ref = self._base_ref(covered)
         resume_ref = self._agent_ref(ticket.resume_branch)
         resumed_from = resume_lane(ticket.resume_branch) if resume_ref else ""
         if path.exists():
             self._git(["worktree", "remove", "--force", str(path)], self.root)
-        wt_root.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         code, out = self._git(["worktree", "add", "-B", branch, str(path), resume_ref or base_ref],
                               self.root)
         if code != 0:
@@ -431,6 +614,7 @@ class Dispatcher:
         # forbidden edit: the protect gate reads every commit, and an old one would fail it for good.
         head = self._head(path)
         is_retry = is_ready_to_check = False
+        is_cut_off = bool(resumed_from) and self._git(["log", "-1", "--format=%s"], path)[1].strip().endswith(CUT_OFF)
         if resumed_from:
             head, is_retry, is_ready_to_check = self._continue_work(ticket, path, branch, head, base_ref)
             if is_retry and not self._is_staged_different(path):
@@ -458,6 +642,9 @@ class Dispatcher:
         needs_agent = outcome != "passed" and problem != COMMIT_FAILED
 
         for attempts in range(1, max_attempts + 1) if needs_agent else ():
+            if self.halted.is_set():
+                outcome = STOPPED
+                break
             if self.is_resting(lane_name):  # another session on this account hit the limit
                 outcome = "quota"
                 self.log(label, f"{ticket.key}: stopping, {self.account_of[lane_name]} is resting")
@@ -466,7 +653,8 @@ class Dispatcher:
             before = self._snapshot(path)
             task = path / ".factory" / "task.md"
             task.parent.mkdir(exist_ok=True)
-            task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from, is_retry),
+            task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from, is_retry,
+                                         is_cut_off),
                             encoding="utf-8")
             self._enter_phase(label, ticket, "coding", attempts)
             if lane.get("isolation") == "docker":
@@ -479,6 +667,9 @@ class Dispatcher:
                 code, out = self.runner(lane_cmd, path, timeout, env=no_push)
             attempt_usage = lane_usage(out, lane)
             usage = attempt_usage if usage is None else usage + attempt_usage
+            if self.halted.is_set():
+                outcome = STOPPED
+                break
             if matches_limit(limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []):
                 minutes = float(lane.get("cooldown_minutes", 60))
                 self._rest_account(lane_name, minutes)
@@ -490,6 +681,13 @@ class Dispatcher:
                 break
             self._stage_work(path, branch, head)
             if not self._is_staged_different(path, before):  # asked before the fix commands, which may edit files
+                reason = why_unavailable(code, out, lane.get("usage_format"))
+                if reason:  # the AI never started: not the ticket's fault, and every ticket would fail
+                    outcome = UNAVAILABLE
+                    self.unavailable[lane_name] = reason
+                    self.log(label, f"{reason}; it gets no more tickets until that is fixed in Set up")
+                    self._wake_all()
+                    break
                 if problem not in CHECK_FAILURES:  # else what the check said is more useful
                     problem = NOTHING_CHANGED
                     last_failure = f"The lane made no file changes (exit {code}). Output tail:\n{out[-800:]}"
@@ -500,6 +698,9 @@ class Dispatcher:
             if not problem:
                 outcome = "passed"
                 break
+            if self.halted.is_set():  # the check was ended, so its result means nothing
+                outcome = STOPPED
+                break
             gate_failures += problem in CHECK_FAILURES
             if problem == COMMIT_FAILED:  # a retry would spend tokens on something no agent can fix
                 break
@@ -507,13 +708,13 @@ class Dispatcher:
         saved = NOTHING
         if outcome != "passed":
             saved = self._save_unfinished(ticket, lane_name, branch, path, head, problem,
-                                          is_limit=outcome == "quota")
+                                          outcome)
             if saved in (SAVED, SAVED_WITHOUT_HOOKS):
                 self.log(label, f"{ticket.key}: saved its unfinished work on {branch}")
                 resume_branch = branch
             elif saved == NOT_SAVED:
                 self.log(label, f"{ticket.key}: git could not save the work; it is still in {path}")
-        save_note = {SAVED: "" if outcome == "quota" else f" The work is saved on {branch}; a retry continues it.",
+        save_note = {SAVED: "" if outcome in CUT_SHORT else f" The work is saved on {branch}; a retry continues it.",
                      SAVED_WITHOUT_HOOKS: f" The work is saved on {branch}, without passing the commit hook.",
                      NOT_SAVED: f" Git could not save the work; copy it from {path} before a retry."}.get(saved, "")
         result = self._hand_off(ticket, lane_name, branch, outcome, last_failure, covered, tickets, resume_branch,
@@ -544,7 +745,7 @@ class Dispatcher:
         message = self._git(["log", "-1", "--format=%B"], path)[1]
         subject = message.strip().partition("\n")[0]
         is_unfinished = subject.startswith(f"{ticket.key}: unfinished, ")
-        if is_unfinished and subject.endswith(LIMIT_HIT):
+        if is_unfinished and subject.endswith((LIMIT_HIT, CUT_OFF)):
             if HOOKS_SKIPPED in message:  # so the hook checks that work after all
                 head = self._git(["rev-parse", "HEAD^"], path)[1].strip()
             return head, False, False
@@ -593,15 +794,16 @@ class Dispatcher:
         return found[0] if found else ""
 
     def _save_unfinished(self, ticket: Ticket, lane_name: str, branch: str, path: Path, head: str,
-                         problem: str, is_limit: bool) -> str:
+                         problem: str, outcome: str) -> str:
         """Commits work that is not ready, so it is never lost with the worktree. After a usage limit a
         team that shares early also pushes it, so a lane on another computer can continue it. Work the commit hook refuses stays local: the
         hook may be there to keep secrets in."""
         self._stage_work(path, branch, head)
         if not self._is_staged_different(path):
             return NOTHING
-        if is_limit:
-            subject = f"unfinished, {lane_name} {LIMIT_HIT}"
+        is_limit = outcome == QUOTA
+        if outcome in CUT_SHORT:
+            subject = f"unfinished, {lane_name} {LIMIT_HIT if is_limit else CUT_OFF}"
         else:  # _continue_work reads this back: only finished work is checked again without an agent
             subject = ticket.summary if problem in CHECK_FAILURES else "unfinished, needs a person"
         message = self._commit_message(ticket, lane_name, subject)
@@ -617,13 +819,15 @@ class Dispatcher:
                   covered: Ticket | None, tickets: list[Ticket], resume_branch: str = "",
                   label: str = "", problem: str = GATES_FAILED, save_note: str = "") -> str:
         label = label or lane_name
-        if outcome == "quota":
-            note = f"{lane_name} hit its usage limit; back in the queue."
+        if outcome in CUT_SHORT:
+            why = {QUOTA: f"{lane_name} {LIMIT_HIT}", STOPPED: f"You stopped {lane_name}",
+                   UNAVAILABLE: f"{lane_name} {self.unavailable.get(lane_name, 'could not start')}"}[outcome]
+            note = f"{why}; back in the queue."
             if resume_branch:
                 note += f" Its unfinished work is on {resume_branch}; the next lane continues it."
             note += save_note
             self.queue.release(ticket, "todo", note=note, resume_branch=resume_branch)
-            return "quota"
+            return outcome
         if outcome != "passed":
             note = f"{problem} on {lane_name}.{save_note} Last output:\n{failure[-1500:]}"
             self.queue.release(ticket, "needs_human", note=note, branch=branch, resume_branch="")
@@ -649,6 +853,9 @@ class Dispatcher:
                            **({"ready_commit": ticket.ready_commit} if ticket.ready_commit else {}),
                            **({"published": published} if published else {}))
         if covered:
+            if covered.built_lane == lane_name:  # allowed when no other AI could; the person should know
+                pr_note += f" {lane_name} built this and also wrote its tests, so look at the tests too."
+                self.queue.update(ticket, note=pr_note)
             self.queue.release(covered, "review", note=f"Reviewed together with {ticket.key}: {pr_note}")
         self.log(label, f"{ticket.key} -> review ({pr_note})")
         return "review"
@@ -692,7 +899,7 @@ class Dispatcher:
             except Exception as exc:  # one broken step must not kill the lane
                 self.log(self.label(lane_name, slot), f"error: {exc}")
                 result = "error"
-            if once and result in ("idle", "pr-cap", "cooling", "error", "account-full"):
+            if once and result in ("idle", "pr-cap", "cooling", "error", "account-full", UNAVAILABLE):
                 # leaving: once the lane's last session leaves, tickets routed to it must be routed
                 # again among the lanes still running
                 with self._routing_lock:
@@ -701,13 +908,54 @@ class Dispatcher:
                         self.running_lanes.discard(lane_name)
                 self._wake_all()
                 return
-            if result in ("idle", "pr-cap", "cooling", "error", "routed-away", "account-full"):
+            if result in ("idle", "pr-cap", "cooling", "error", "routed-away", "account-full", UNAVAILABLE):
                 # a ticket routed here, or a lane leaving, ends the wait early
                 wake.wait(poll)
 
+    def recover_abandoned(self) -> None:
+        """Tickets this computer was working on when Handoff was closed or crashed: saves what their
+        agents left in the worktrees and puts them back in the queue."""
+        tickets = self.queue.tickets()
+        by_key = {t.key: t for t in tickets}
+        for ticket in tickets:
+            if ticket.status != ACTIVE or ticket.claimed_by != self.worker or not ticket.claimed_lane:
+                continue
+            lane_name = ticket.claimed_lane
+            path, branch = self.worktree_path(ticket, lane_name), branch_name(ticket, lane_name)
+            resume_branch, saved = ticket.resume_branch, NOTHING
+            if (path / ".git").exists():
+                git_dir = self._git(["rev-parse", "--absolute-git-dir"], path)[1].strip()
+                Path(git_dir, "index.lock").unlink(missing_ok=True)  # left by a git that was killed too
+                base_ref = self._base_ref(by_key.get(ticket.covers) if ticket.covers else None)
+                code, out = self._git(["merge-base", "HEAD", base_ref], path)
+                head = out.strip() if code == 0 else self._head(path)
+                saved = self._save_unfinished(ticket, lane_name, branch, path, head, "", STOPPED)
+                if saved == NOTHING and self._git(["status", "--porcelain", "--", ".", ":!.factory"],
+                                                  path)[1].strip():
+                    saved = NOT_SAVED
+            note = f"Handoff was closed while {lane_name} worked on this."
+            if saved == NOT_SAVED:
+                self.queue.release(ticket, "needs_human",
+                                   note=f"{note} Git could not save the work; copy it from {path} before a retry.")
+                self.log("app", f"{ticket.key} -> needs_human")
+                continue
+            if saved != NOTHING:
+                resume_branch = branch
+                note += " Its unfinished work is saved and will be continued."
+            self._git(["worktree", "remove", "--force", str(path)], self.root)
+            self.queue.release(ticket, "todo", note=note, resume_branch=resume_branch)
+            self.log("app", f"{ticket.key} put back in the queue")
+
     def run(self, once: bool = False, only: list[str] | None = None) -> None:
+        with only_dispatcher_here(self.root) as is_alone:
+            if is_alone and self.config.get("queue") != "jira":
+                self.recover_abandoned()
+            self._run_lanes(once, only)
+
+    def _run_lanes(self, once: bool, only: list[str] | None) -> None:
         names = [n for n in self.lanes if not only or n in only]
         self.running_lanes = set(names)
+        self.staffed = set(names)
         if not names:
             raise SystemExit("No lanes enabled. Enable lanes in lanes.local.yaml (python tools/doctor.py).")
         self.running_sessions = {name: self.sessions[name] for name in names}

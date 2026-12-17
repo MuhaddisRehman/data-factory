@@ -5,7 +5,7 @@
 const setup = { data: null, jobs: {}, isLoading: false, hasOpened: false };
 
 function hasNoAi() {
-    return Boolean(app.data) && !app.data.lanes.some(lane => lane.is_enabled);
+    return Boolean(app.data) && !app.data.lanes.some(isUsable);
 }
 
 async function refreshSetup() {
@@ -49,21 +49,23 @@ function nextStep(tool) {
     if (tool.signed_in === "no") {
         return { status: "Signed out", tone: "", actions: button("sign-in", "Sign in") };
     }
-    const hasPassed = Boolean(tool.test?.is_passed);
-    const status = hasPassed ? "Ready" : tool.signed_in === "yes" ? "Signed in" : "Installed";
+    if (tool.problem) return { status: tool.problem, tone: "", actions: "" };
+    const hasPassed = Boolean(tool.is_tested);
+    const hasFailed = tool.test?.is_passed === false;
+    const status = hasPassed ? "Ready" : hasFailed ? "Test failed" : tool.signed_in === "yes" ? "Signed in" : "Installed";
     return {
         status,
-        tone: hasPassed ? "is-good" : "",
+        tone: hasPassed ? "is-good" : hasFailed ? "is-bad" : "",
         actions: button("test", hasPassed ? "Test again" : "Test it", !hasPassed),
     };
 }
 
 function setupSwitch(tool) {
     const isRunning = Boolean(app.data?.is_running);
-    const canTurnOn = tool.is_installed && tool.signed_in !== "no";
+    const canTurnOn = !tool.problem;
     const isDisabled = isRunning || (!canTurnOn && !tool.is_enabled);
     const title = isRunning ? "Stop the factory to switch AIs on or off"
-        : isDisabled ? "Install it and sign in first" : `Switch ${tool.label} ${tool.is_enabled ? "off" : "on"}`;
+        : isDisabled ? tool.problem_detail : `Switch ${tool.label} ${tool.is_enabled ? "off" : "on"}`;
     return `<label class="switch" style="--lane:${laneColour(tool.name)}" title="${esc(title)}">
         <input type="checkbox" role="switch" data-setup-toggle="${esc(tool.name)}" aria-label="${esc(tool.label)} on"
             ${tool.is_enabled ? "checked" : ""} ${isDisabled ? "disabled" : ""}>
@@ -82,6 +84,7 @@ function setupNote(tool, job) {
     if (tool.needs_node && !tool.is_installed) {
         return `<p class="setup-note">Needs Node.js first: <a href="https://nodejs.org" target="_blank" rel="noopener">get it here</a>, then check again.</p>`;
     }
+    if (tool.problem && tool.signed_in !== "no") return `<p class="setup-note">${esc(tool.problem_detail)}</p>`;
     if (tool.is_installed && !tool.test && tool.signed_in !== "no") {
         return `<p class="setup-note">The test gives it one tiny task and uses a little of your plan.</p>`;
     }
@@ -122,6 +125,7 @@ function renderSetup() {
     const isRunning = Boolean(app.data?.is_running);
     const enabled = new Map((app.data?.lanes || []).map(lane => [lane.name, lane.is_enabled]));
     const tools = setup.data.tools.map(tool => ({ ...tool, is_enabled: enabled.get(tool.name) ?? tool.is_enabled }));
+    if (!isRunning) $("#setup-quit").textContent = "Quit Handoff";
     $("#setup-tools .setup-loading")?.remove();
     patchKeyed($("#setup-tools"), tools.map(tool => ({ key: tool.name, html: toolRow(tool) })));
 
@@ -131,16 +135,18 @@ function renderSetup() {
         + publishingChoice("github", "Open pull requests on GitHub",
             github.can_push ? "Nothing is uploaded until you approve a ticket." : github.reason, isPushing, isRunning || !github.can_push));
 
-    const count = tools.filter(tool => tool.is_enabled).length;
+    const count = tools.filter(tool => tool.is_enabled && !tool.problem).length;
     $("#setup-first-ticket").disabled = count === 0;
     $("#setup-ticket-hint").textContent = count
         ? `${plural(count, "AI is", "AIs are")} on. Describe one change; an AI drafts the rest.`
-        : "Turn on at least one AI above first.";
+        : "Turn on an AI that can work above first.";
     $("#setup-shortcut").hidden = !shortcut.is_supported || shortcut.exists;
 }
 
+// Resolves to whether it worked, so a control can go back to what is really set.
 function runSetup(action, body) {
-    return api(`/api/setup/${action}`, body).then(refresh).catch(showError);
+    return api(`/api/setup/${action}`, body).then(refresh).then(() => true)
+        .catch(error => { showError(error); return false; });
 }
 
 function bindSetup() {
@@ -148,7 +154,12 @@ function bindSetup() {
     $("#setup-first-ticket").addEventListener("click", () => { showView("control"); openComposer(); });
     $("#setup-shortcut").addEventListener("click", () =>
         runSetup("shortcut", {}).then(refreshSetup));
-    $("#setup-quit").addEventListener("click", () => {
+    $("#setup-quit").addEventListener("click", event => {
+        const question = "AIs are working. Save their work and quit?";
+        if (app.data?.is_running && event.currentTarget.textContent !== question) {
+            event.currentTarget.textContent = question;
+            return;
+        }
         api("/api/shutdown", {}).then(() => {
             document.body.innerHTML = '<p class="setup-inner">Handoff is closed. You can close this tab.</p>';
         }).catch(showError);
@@ -158,7 +169,7 @@ function bindSetup() {
         const button = event.target.closest("button[data-setup]");
         if (!button) return;
         button.disabled = true;
-        runSetup(button.dataset.setup, { name: button.dataset.name });
+        runSetup(button.dataset.setup, { name: button.dataset.name }).then(() => { button.disabled = false; });
     });
     tools.addEventListener("submit", event => {
         event.preventDefault();
@@ -172,5 +183,8 @@ function bindSetup() {
             .then(refresh).catch(error => { box.checked = !box.checked; showError(error); });
     });
     $("#setup-publishing").addEventListener("change", event =>
-        runSetup("publishing", { is_pushing: event.target.value === "github" }).then(refreshSetup));
+        runSetup("publishing", { is_pushing: event.target.value === "github" }).then(isSaved => {
+            if (!isSaved) renderedHtml.delete($("#setup-publishing")); // draw the real choice again
+            return refreshSetup();
+        }));
 }
