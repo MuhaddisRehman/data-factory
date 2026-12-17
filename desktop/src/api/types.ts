@@ -48,6 +48,7 @@ export interface EngineState {
 
 /** The kinds of log line the engine recognises (tools/factory/app_ui/events.py). */
 export type EngineEventKind =
+    | "approved"
     | "built"
     | "claimed"
     | "coding"

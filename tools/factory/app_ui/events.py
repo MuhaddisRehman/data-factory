@@ -41,6 +41,7 @@ APP_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("shop_closing", re.compile(r"^stopping after the current work finishes$")),
     ("shop_stopped", re.compile(r"^factory stopped")),
     ("created", re.compile(r"^created (?P<tickets>.+)$")),
+    ("approved", re.compile(rf"^{KEY} approved and sent \((?P<address>.*)\)$")),
     ("put_back", re.compile(rf"^{KEY} put back in the queue$")),
 ]
 

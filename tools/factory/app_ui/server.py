@@ -248,6 +248,7 @@ def make_server(
                     "/api/setup/shortcut": lambda: controller.add_shortcut(),
                     "/api/tickets/add": lambda: controller.add_ticket(body),
                     "/api/tickets/retry": lambda: controller.retry(str(body["key"])),
+                    "/api/tickets/approve": lambda: controller.approve(str(body["key"])),
                     "/api/tickets/draft": lambda: controller.draft_ticket(
                         str(body["template"]), str(body["lane"]), str(body.get("idea", ""))
                     ),

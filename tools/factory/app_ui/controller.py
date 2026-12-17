@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import enabled_lanes, load_config, save_lane_enabled, stack_profile
-from ..engine import Dispatcher, docker_command, run_cmd, session_count
+from ..engine import Dispatcher, docker_command, no_push_environment, run_cmd, session_count
 from ..model import ACTIVE, Ticket, blockers, lane_may_take, matches_limit
 from ..queues import YamlQueue, make_queue
 from ..routing import LaneRecord, expected_cost_per_success, lane_records
@@ -54,6 +54,8 @@ class Controller:
         self.drafting_lanes: set[str] = set()
         self._lock = threading.Lock()
         self.setup_jobs = SetupJobs(config)
+        self.sending: set[str] = set()  # tickets being approved right now
+        self._remote_found: dict[str, bool] = {}  # remote name -> whether git knows it
 
     # ------------------------------------------------------------------ log
     def log(self, line: str) -> None:
@@ -226,6 +228,7 @@ class Controller:
                 if not takers:
                     reasons.append(f"no AI that is on takes {ticket.difficulty} tickets")
                 row["blocked"] = reasons
+            row["can_approve"] = self._can_approve(ticket)
             rows.append(row)
         return rows
 
@@ -316,6 +319,36 @@ class Controller:
         self.queue.release(ticket, "todo", note="Put back in the queue from the app.", resume_branch=resume_branch)
         self.note("", f"{key} put back in the queue")
 
+    def _can_approve(self, ticket: Ticket) -> bool:
+        if ticket.status != "review" or not ticket.ready_commit or ticket.published:
+            return False
+        remote = str(self.config.get("remote", "origin"))
+        if remote not in self._remote_found:  # the board is read every second; ask git once
+            code, _ = run_cmd(["git", "remote", "get-url", remote], self.root, 30)
+            self._remote_found[remote] = code == 0
+        return self._remote_found[remote]
+
+    def approve(self, key: str) -> str:
+        """A person approved this ticket: only now is its branch pushed and a pull request opened."""
+        tickets = {t.key: t for t in self._tickets()}
+        ticket = tickets.get(key)
+        if ticket is None:
+            raise ValueError(f"{key} not found")
+        with self._lock:
+            if key in self.sending or not self._can_approve(ticket):
+                raise ValueError(f"{key} cannot be approved now")
+            self.sending.add(key)
+        try:
+            covered = tickets.get(ticket.covers) if ticket.covers else None
+            published = Dispatcher(self.config, self.queue, log=self.log).publish(ticket, covered)
+            for sent in (ticket, covered):  # a feature goes out together with its tests
+                if sent:
+                    self.queue.update(sent, published=published)
+        finally:
+            self.sending.discard(key)
+        self.note("", f"{key} approved and sent ({published})")
+        return published
+
     # ------------------------------------------------------------------ drafting
     def draft_ticket(self, template_name: str, lane_name: str, idea: str) -> str:
         """Asks an AI to write a ticket. Runs in the background; poll draft_status with the id."""
@@ -368,7 +401,8 @@ class Controller:
             if lane.get("isolation") == "docker":
                 command = docker_command(command, folder, lane, f"df-draft-{name}")
             timeout = min(int(lane.get("timeout_minutes", 30)) * 60, DRAFT_TIMEOUT_SECONDS)
-            code, out = run_cmd(command, folder, timeout)
+            remotes = run_cmd(["git", "remote"], self.root, 30)[1].split()
+            code, out = run_cmd(command, folder, timeout, env=no_push_environment(remotes))
             written = task_dir / DRAFT_FILE
             data = find_json(written.read_text(encoding="utf-8")) if written.is_file() else None
             data = data or find_json(reply_text(out))

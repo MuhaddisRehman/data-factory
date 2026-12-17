@@ -8,6 +8,7 @@ K}}` caps how many of them run at once across its lanes."""
 from __future__ import annotations
 
 import json
+import os
 import random
 import shlex
 import shutil
@@ -48,23 +49,37 @@ HOOK_REFUSED = "The project's commit hook still refuses the change after retries
 NOTHING_CHANGED = "The agent changed no files, even after a retry"
 COMMIT_FAILED = "Git could not commit the change"
 CHECK_FAILURES = (GATES_FAILED, HOOK_REFUSED, COMMIT_FAILED)  # the agent finished, then a check said no
+BLOCKED_PUSH_ADDRESS = "blocked-until-a-person-approves"
 LIMIT_HIT = "hit its usage limit"
 # what _save_unfinished did with work that is not ready
 NOTHING, SAVED, SAVED_WITHOUT_HOOKS, NOT_SAVED = "nothing", "saved", "saved without hooks", "not saved"
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
-def run_cmd(cmd: list[str], cwd: Path, timeout: int = 1800) -> tuple[int, str]:
+def run_cmd(cmd: list[str], cwd: Path, timeout: int = 1800, env: dict[str, str] | None = None) -> tuple[int, str]:
+    """`env` adds to this process's environment."""
     exe = shutil.which(cmd[0]) or cmd[0]  # finds .cmd/.exe shims on Windows
     try:
         proc = subprocess.run([exe] + cmd[1:], cwd=cwd, capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL,  # codex exec waits on an open stdin
-                              encoding="utf-8", errors="replace")
+                              encoding="utf-8", errors="replace", env={**os.environ, **(env or {})})
     except FileNotFoundError:
         return 127, f"command not found: {cmd[0]}"
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout}s"
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def no_push_environment(remotes: list[str]) -> dict[str, str]:
+    """Git settings for an agent's process that make `git push` to these remotes fail, while fetching
+    still works: only a person's approval may send work out. The empty value clears an address the
+    project set itself. This stops a well-meant push, not an agent set on getting around it."""
+    start = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    values = [(f"remote.{name}.pushurl", value) for name in remotes for value in ("", BLOCKED_PUSH_ADDRESS)]
+    environment = {"GIT_CONFIG_COUNT": str(start + len(values))}
+    for index, (key, value) in enumerate(values, start):
+        environment |= {f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value}
+    return environment
 
 
 def container_name(lane_name: str, ticket_key: str) -> str:
@@ -148,6 +163,9 @@ class Dispatcher:
         self.remote = config.get("remote", "origin")
         self.main = config.get("main_branch", "main")
         self.has_remote = self._git(["remote", "get-url", self.remote], self.root)[0] == 0
+        # Off: nothing leaves this computer until a person approves it (publish). On, for teams whose
+        # computers hand work to each other: agent branches and pull requests go out as soon as they exist.
+        self.is_sharing_early = self.has_remote and config.get("push_before_approval") is True
 
     # ------------------------------------------------------------------ sessions and accounts
     def label(self, lane_name: str, slot: int) -> str:
@@ -206,6 +224,10 @@ class Dispatcher:
 
     def _git(self, args: list[str], cwd: Path) -> tuple[int, str]:
         return self.runner(["git"] + args, cwd, 300)
+
+    def _git_remotes(self) -> list[str]:
+        code, out = self._git(["remote"], self.root)
+        return out.split() if code == 0 else []
 
     def _ref(self, branch: str) -> str:
         return f"{self.remote}/{branch}" if self.has_remote else branch
@@ -283,9 +305,11 @@ class Dispatcher:
             return "cooling"
         cap = self.config.get("max_open_agent_prs")
         open_prs = self.open_agent_prs() if cap else None
-        if cap and open_prs is not None and open_prs >= cap:
-            return "pr-cap"
         tickets = self.queue.tickets()
+        if cap and open_prs is not None:
+            unsent = sum(t.status == "review" and bool(t.ready_commit) and not t.published for t in tickets)
+            if open_prs + unsent >= cap:  # people have enough to look at
+                return "pr-cap"
         ready = ready_tickets(tickets, lane_name, lane)
         ticket = None
         for candidate in ready:
@@ -389,8 +413,9 @@ class Dispatcher:
 
         if self.has_remote:
             self._git(["fetch", self.remote], self.root)
-        base_ref = self._ref(base_branch)
-        resume_ref = self._resume_ref(ticket.resume_branch)
+        # the tested feature's branch may exist only on this computer
+        base_ref = (self._agent_ref(base_branch) if covered else "") or self._ref(base_branch)
+        resume_ref = self._agent_ref(ticket.resume_branch)
         resumed_from = resume_lane(ticket.resume_branch) if resume_ref else ""
         if path.exists():
             self._git(["worktree", "remove", "--force", str(path)], self.root)
@@ -423,6 +448,7 @@ class Dispatcher:
         fix_cmds = [[sys.executable if part == "{python}" else part for part in shlex.split(check["fix"])]
                     for check in stack_profile(self.config)["checks"] if check.get("fix")]
         timeout = int(lane.get("timeout_minutes", 30)) * 60
+        no_push = no_push_environment(self._git_remotes())
 
         if is_ready_to_check:  # a person may have fixed the cause, so check again before paying an agent
             problem, last_failure = self._check_work(ticket, lane_name, label, branch, path, head, 0,
@@ -450,7 +476,7 @@ class Dispatcher:
                 if code == 124:  # the docker client timed out; the container itself keeps running
                     self.runner(["docker", "rm", "-f", container], path, 60)
             else:
-                code, out = self.runner(lane_cmd, path, timeout)
+                code, out = self.runner(lane_cmd, path, timeout, env=no_push)
             attempt_usage = lane_usage(out, lane)
             usage = attempt_usage if usage is None else usage + attempt_usage
             if matches_limit(limit_text(out, lane.get("usage_format")), lane.get("limit_patterns") or []):
@@ -555,9 +581,9 @@ class Dispatcher:
         self.log(label, f"{ticket.key} attempt {attempt}: gates failed" + (f": {why}" if why else ""))
         return GATES_FAILED, out[-2000:]
 
-    def _resume_ref(self, branch: str) -> str:
-        """Where to continue `branch` from: the local copy if it is at least as new as the remote one
-        (work the commit hook refused is never pushed), else the remote one. "" if it is not here."""
+    def _agent_ref(self, branch: str) -> str:
+        """Where to find an agent's `branch`: the local copy if it is at least as new as the remote one
+        (work is not pushed before it is approved), else the remote one. "" if it is not here."""
         if not branch:
             return ""
         refs = [branch] + ([self._ref(branch)] if self.has_remote else [])
@@ -568,8 +594,8 @@ class Dispatcher:
 
     def _save_unfinished(self, ticket: Ticket, lane_name: str, branch: str, path: Path, head: str,
                          problem: str, is_limit: bool) -> str:
-        """Commits work that is not ready, so it is never lost with the worktree. After a usage limit it
-        is also pushed, so the next lane can continue it. Work the commit hook refuses stays local: the
+        """Commits work that is not ready, so it is never lost with the worktree. After a usage limit a
+        team that shares early also pushes it, so a lane on another computer can continue it. Work the commit hook refuses stays local: the
         hook may be there to keep secrets in."""
         self._stage_work(path, branch, head)
         if not self._is_staged_different(path):
@@ -580,7 +606,7 @@ class Dispatcher:
             subject = ticket.summary if problem in CHECK_FAILURES else "unfinished, needs a person"
         message = self._commit_message(ticket, lane_name, subject)
         if not self._commit(path, branch, head, message):
-            if is_limit and self.has_remote:
+            if is_limit and self.is_sharing_early:
                 self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
             return SAVED
         code, _ = self._git([*self._identity(path), "commit", "-q", "--no-verify", "--no-gpg-sign",
@@ -603,29 +629,57 @@ class Dispatcher:
             self.queue.release(ticket, "needs_human", note=note, branch=branch, resume_branch="")
             self.log(label, f"{ticket.key} -> needs_human")
             return "needs_human"
-        if self.has_remote:
-            self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
         if ticket.kind == "impl" and covering_ticket(ticket, tickets):
+            if self.is_sharing_early:
+                self._git(["push", "-q", "-u", "--force-with-lease", self.remote, branch], self.root)
             self.queue.release(ticket, "built", branch=branch, built_lane=lane_name, resume_branch="")
             self.log(label, f"{ticket.key} built; waiting for its tests ticket")
             return "built"
-        pr_note = self._open_pr(ticket, branch, covered)
-        self.queue.release(ticket, "review", note=pr_note, branch=branch, resume_branch="")
+        code, out = self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], self.root)
+        ticket.branch, ticket.ready_commit = branch, out.strip() if code == 0 else ""
+        published = ""
+        pr_note = "Ready. Nothing has left this computer" + ("; approve it to send it." if self.has_remote else ".")
+        if self.is_sharing_early:
+            try:
+                published = self.publish(ticket, covered)
+                pr_note = published
+            except RuntimeError as exc:
+                pr_note = f"Ready, but not sent: {exc}"
+        self.queue.release(ticket, "review", note=pr_note, branch=branch, resume_branch="",
+                           **({"ready_commit": ticket.ready_commit} if ticket.ready_commit else {}),
+                           **({"published": published} if published else {}))
         if covered:
             self.queue.release(covered, "review", note=f"Reviewed together with {ticket.key}: {pr_note}")
         self.log(label, f"{ticket.key} -> review ({pr_note})")
         return "review"
 
+    def publish(self, ticket: Ticket, covered: Ticket | None) -> str:
+        """Sends an approved ticket out: pushes exactly the commit that passed its checks, then opens a
+        pull request. Returns its address, or the branch name when only the push was possible."""
+        branch, commit = ticket.branch, ticket.ready_commit
+        if not self.has_remote:
+            raise RuntimeError("this project is not set to send work to GitHub.")
+        tip = self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], self.root)[1].strip()
+        if not commit or tip != commit:
+            raise RuntimeError(f"{branch} changed after its checks, so it is not the work that passed.")
+        code, out = self._git(["push", "-q", "--force-with-lease", self.remote, f"{commit}:refs/heads/{branch}"],
+                              self.root)
+        if code != 0:
+            raise RuntimeError(f"git push failed: {out.strip()[-300:]}")
+        return self._open_pr(ticket, branch, covered) or branch
+
     def _open_pr(self, ticket: Ticket, branch: str, covered: Ticket | None) -> str:
-        if not (self.has_remote and shutil.which("gh")):
-            return f"branch {branch} ready; open the PR manually"
+        """The new pull request's address, or "" when it could not be opened."""
+        if not shutil.which("gh"):
+            return ""
         title = f"{covered.key} + {ticket.key}: {covered.summary}" if covered else f"{ticket.key}: {ticket.summary}"
         body = "Opened by the factory dispatcher.\n\nAcceptance:\n" + "\n".join(
             f"- {a}" for a in (covered.acceptance if covered else []) + ticket.acceptance)
         self.runner(["gh", "label", "create", "agent", "--force", "--color", "5319e7"], self.root, 60)
         code, out = self.runner(["gh", "pr", "create", "--head", branch, "--base", self.main, "--title", title,
                                  "--body", body, "--label", "agent"], self.root, 120)
-        return out.strip().splitlines()[-1] if code == 0 and out.strip() else f"branch {branch} pushed; PR failed"
+        address = out.strip().splitlines()[-1].strip() if code == 0 and out.strip() else ""
+        return address if address.startswith("https://") else ""
 
     # ------------------------------------------------------------------ loops
     def lane_loop(self, lane_name: str, once: bool, slot: int = 1) -> None:

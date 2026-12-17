@@ -129,7 +129,7 @@ function renderSetup() {
     setHtml($("#setup-publishing"),
         publishingChoice("local", "Keep it on this computer", "Each ticket gets its own branch. Nothing is uploaded.", !isPushing, isRunning)
         + publishingChoice("github", "Open pull requests on GitHub",
-            github.can_push ? "Finished branches are uploaded for review." : github.reason, isPushing, isRunning || !github.can_push));
+            github.can_push ? "Nothing is uploaded until you approve a ticket." : github.reason, isPushing, isRunning || !github.can_push));
 
     const count = tools.filter(tool => tool.is_enabled).length;
     $("#setup-first-ticket").disabled = count === 0;

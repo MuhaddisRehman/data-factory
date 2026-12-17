@@ -375,7 +375,7 @@ Bugs 8-13 were reproduced with fake agents in throwaway projects; bug 14 was fou
 | 10 | *Fixed on `fix/A1-false-ready`.* Work is lost when the project's own commit hook fails (common in Node projects) | same cause as bug 1 |
 | 11 | *Fixed on `fix/A1-false-ready`.* "Put back" starts from scratch and drops the earlier attempt from the branch | `worktree add -B` resets the branch to main |
 | 12 | With only Claude on its default settings, "easy" tickets never start | `takes: [hard, medium]` |
-| 13 | Work is pushed to the project's GitHub before anyone approves it; with `gh` a pull request is opened too | `_hand_off` pushes when a remote exists, and `remote: origin` is the default |
+| 13 | *Fixed on `fix/A1-false-ready`.* Work is pushed to the project's GitHub before anyone approves it; with `gh` a pull request is opened too | `_hand_off` pushes when a remote exists, and `remote: origin` is the default |
 | 14 | The installed app could not run its checks | `{python}` means `sys.executable`, which is Handoff itself once packaged |
 
 **Design gaps, with the choice made:**

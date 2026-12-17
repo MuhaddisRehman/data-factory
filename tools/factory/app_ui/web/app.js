@@ -389,7 +389,12 @@ function ticketCard(ticket) {
         <p class="ticket-summary">${esc(ticket.summary)}</p>
         <div class="tags">${tags}</div>
         ${blocked.length ? `<ul class="blocked">${blocked.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
-        ${ticket.note ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
+        ${ticket.published ? `<p class="ticket-note">Approved. ${/^https:\/\//.test(ticket.published)
+            ? `<a href="${esc(ticket.published)}" target="_blank" rel="noreferrer">Open the pull request</a>`
+            : `Sent as ${esc(ticket.published)}; open its pull request on GitHub.`}</p>` : ""}
+        ${ticket.note && !ticket.published ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
+        ${ticket.can_approve ? `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
+            title="Uploads this change and opens a pull request">Approve and send to GitHub</button>` : ""}
         ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">Put back in the queue</button>` : ""}
     </article>`;
 }
@@ -987,6 +992,15 @@ function bindEvents() {
         if (retry) {
             retry.disabled = true;
             api("/api/tickets/retry", { key: retry.dataset.retry }).then(refresh).catch(showError);
+            return;
+        }
+        const approve = event.target.closest("button[data-approve]");
+        if (approve) {
+            approve.disabled = true;
+            api("/api/tickets/approve", { key: approve.dataset.approve }).then(refresh).catch(error => {
+                approve.disabled = false;
+                showError(error);
+            });
             return;
         }
         const link = event.target.closest("[data-goto]");

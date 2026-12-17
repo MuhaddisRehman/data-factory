@@ -30,7 +30,9 @@ GIT = "import subprocess; git = lambda *a: subprocess.run(['git', *a], check=Tru
 
 
 @unittest.skipIf(os.name == "nt", "the fake commit hooks are shell scripts")
-class SavingWork(unittest.TestCase):
+class SavingWorkCase(unittest.TestCase):
+    """A throwaway project with one ticket, and a fake agent to work on it."""
+
     def setUp(self):
         self.temporary = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.temporary, ignore_errors=True)
@@ -89,6 +91,14 @@ class SavingWork(unittest.TestCase):
     def ticket(self):
         return self.queue.tickets()[0]
 
+    def add_remote(self) -> None:
+        remote = self.temporary / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "-q", "origin", "main")
+
+
+class SavingWork(SavingWorkCase):
     # ---- no git name or email
     def test_work_is_saved_when_git_has_no_name_or_email(self):
         self.assertEqual(self.run_agent(WRITE), "review")
@@ -175,16 +185,10 @@ class SavingWork(unittest.TestCase):
         self.assertIn(str(folder), self.ticket().note)
 
     # ---- unfinished work after a usage limit
-    def add_remote(self) -> None:
-        remote = self.temporary / "remote.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
-        self.git("remote", "add", "origin", str(remote))
-        self.git("push", "-q", "origin", "main")
-
     def test_unfinished_work_a_hook_refuses_stays_local_and_is_checked_again(self):
         self.add_remote()
         hook = self.set_hook("exit 1")
-        self.assertEqual(self.run_agent(f"{WRITE}; {LIMIT}"), "quota")
+        self.assertEqual(self.run_agent(f"{WRITE}; {LIMIT}", push_before_approval=True), "quota")
         self.assertEqual(self.ticket().resume_branch, BRANCH)
         self.assertEqual(self.git("ls-remote", "origin", BRANCH), "")  # the hook may guard secrets
 

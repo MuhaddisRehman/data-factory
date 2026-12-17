@@ -228,6 +228,8 @@ def ticket_from_issue(issue: dict[str, Any], statuses: dict[str, str]) -> Ticket
         claimed_at=state.get("at", "") if status == "in_progress" else "",
         branch=state.get("branch", ""),
         built_lane=state.get("built_lane", ""),
+        ready_commit=state.get("ready_commit", ""),
+        published=state.get("published", ""),
         resume_branch="" if state.get("resume_branch") == CLEARED else state.get("resume_branch", ""),
     )
 

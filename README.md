@@ -126,9 +126,13 @@ you do not need the terminal again.
 
 Real lanes spend your plan's usage. When a lane hits its limit, the factory rests that lane
 (`cooldown_minutes`) and puts the ticket back in the queue. If the lane had already written
-something, that unfinished work is committed and pushed on its branch (`resume_branch` on the
+something, that unfinished work is committed on its branch (`resume_branch` on the
 ticket), and the next lane starts from it, told to continue rather than start over. The gates
 still check every commit against the ticket's original base, the unfinished one included.
+
+Nothing is pushed until you press **Approve and send to GitHub** on a finished ticket in the app. That
+pushes the exact commit that passed its checks and opens a pull request if `gh` is installed. Teams whose
+computers hand work to each other can turn this off: see `push_before_approval` in `docs/TEAM.md`.
 
 ### Tickets
 
