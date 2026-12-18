@@ -35,6 +35,7 @@ from .model import (
     lane_may_take,
     lost_claim_race,
     matches_limit,
+    protect_violations,
     ready_tickets,
     resume_lane,
 )
@@ -61,6 +62,7 @@ CUT_OFF = "was cut off"  # stopped by a person, signed out, or Handoff was close
 QUOTA, STOPPED, UNAVAILABLE = "quota", "stopped", "unavailable"
 CUT_SHORT = (QUOTA, STOPPED, UNAVAILABLE)
 NOT_FOUND = "command not found: "
+CHECK_SUFFIX = "-check"  # beside an agent's folder: the clean copy its work is checked in
 KILL_WAIT_SECONDS = 3.0
 HALT_CHECK_SECONDS = 0.3
 SIGNED_OUT_PATTERN = re.compile(
@@ -127,6 +129,8 @@ def run_cmd(cmd: list[str], cwd: Path, timeout: int = 1800, env: dict[str, str] 
     finally:
         with _running_lock:
             _running.pop(process, None)
+    if has_own_group:  # what it left running could still change files after we look at them
+        end_process_tree(process)
     return process.returncode, (stdout or "") + (stderr or "")
 
 
@@ -266,6 +270,8 @@ class Dispatcher:
         self.worker = config.get("worker", "unknown")
         self.lanes = enabled_lanes(config)
         self.tests_dir = stack_profile(config)["tests_dir"]
+        self.stack_protected = list(stack_profile(config)["protected"])
+        self.checked_commits: dict[str, str] = {}  # branch -> the exact commit whose checks passed
         self.runner = runner
         self._log = log
         self._log_lock = threading.Lock()
@@ -636,7 +642,7 @@ class Dispatcher:
 
         if is_ready_to_check:  # a person may have fixed the cause, so check again before paying an agent
             problem, last_failure = self._check_work(ticket, lane_name, label, branch, path, head, 0,
-                                                     fix_cmds, gate_cmd)
+                                                     fix_cmds, gate_cmd, base_ref)
             if not problem:
                 outcome = "passed"
         needs_agent = outcome != "passed" and problem != COMMIT_FAILED
@@ -694,7 +700,7 @@ class Dispatcher:
                 self.log(label, f"{ticket.key} attempt {attempts}: no changes")
                 continue
             problem, last_failure = self._check_work(ticket, lane_name, label, branch, path, head, attempts,
-                                                     fix_cmds, gate_cmd)
+                                                     fix_cmds, gate_cmd, base_ref)
             if not problem:
                 outcome = "passed"
                 break
@@ -759,7 +765,8 @@ class Dispatcher:
         return old_base, True, not is_unfinished
 
     def _check_work(self, ticket: Ticket, lane_name: str, label: str, branch: str, path: Path, head: str,
-                    attempt: int, fix_cmds: list[list[str]], gate_cmd: list[str]) -> tuple[str, str]:
+                    attempt: int, fix_cmds: list[list[str]], gate_cmd: list[str],
+                    base_ref: str) -> tuple[str, str]:
         """Formats, commits and runs the gates. Returns what went wrong and the output that says why, or
         two empty strings when everything passed. Costs no tokens."""
         for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
@@ -774,13 +781,38 @@ class Dispatcher:
             return (COMMIT_FAILED if COMMIT_BLOCKED in refusal else HOOK_REFUSED,
                     f"git commit was refused:\n{refusal[-2000:]}")
         self._enter_phase(label, ticket, "gates", attempt)
-        code, out = self.runner(gate_cmd, path, 900)
+        # The gate runs from the agent's copy, so first make sure the agent left the gate and the
+        # settings its checks read alone. This runs the factory's own code, never the copy's.
+        changed = self._git(["diff", "--name-only", f"{base_ref}...HEAD"], path)[1].split("\n")
+        problems = protect_violations(ticket.kind, [name for name in changed if name.strip()], self.tests_dir,
+                                      self.stack_protected)
+        if problems:
+            self.log(label, f"{ticket.key} attempt {attempt}: gates failed: it edited protected files")
+            return GATES_FAILED, "[protect] FAILED: undo these edits\n" + "\n".join(problems)
+        commit = self._head(path)
+        code, out = self._run_gate_on(commit, path, gate_cmd)
         if code == 0:
+            self.checked_commits[branch] = commit
             self.log(label, f"{ticket.key} attempt {attempt}: gates passed")
             return "", ""
         why = gate_failure_summary(out)
         self.log(label, f"{ticket.key} attempt {attempt}: gates failed" + (f": {why}" if why else ""))
         return GATES_FAILED, out[-2000:]
+
+    def _run_gate_on(self, commit: str, path: Path, gate_cmd: list[str]) -> tuple[int, str]:
+        """Runs the gate on a fresh copy of exactly `commit`, not on the agent's folder. Files the agent
+        left out of the commit (ignored, skip-worktree, written later by something it started) then
+        cannot change the result, and the commit that passed is the one that is approved."""
+        check = path.with_name(path.name + CHECK_SUFFIX)
+        if check.exists():
+            self._git(["worktree", "remove", "--force", str(check)], self.root)
+        code, out = self._git(["worktree", "add", "--detach", str(check), commit], self.root)
+        if code != 0:
+            return code, f"Could not make a clean copy to check:\n{out[-1000:]}"
+        try:
+            return self.runner(gate_cmd, check, 900)
+        finally:
+            self._git(["worktree", "remove", "--force", str(check)], self.root)
 
     def _agent_ref(self, branch: str) -> str:
         """Where to find an agent's `branch`: the local copy if it is at least as new as the remote one
@@ -840,7 +872,10 @@ class Dispatcher:
             self.log(label, f"{ticket.key} built; waiting for its tests ticket")
             return "built"
         code, out = self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], self.root)
-        ticket.branch, ticket.ready_commit = branch, out.strip() if code == 0 else ""
+        tip = out.strip() if code == 0 else ""
+        checked = self.checked_commits.pop(branch, "")
+        # only the commit the checks saw is ready; if the branch moved since, approving it is refused
+        ticket.branch, ticket.ready_commit = branch, checked or tip
         published = ""
         pr_note = "Ready. Nothing has left this computer" + ("; approve it to send it." if self.has_remote else ".")
         if self.is_sharing_early:

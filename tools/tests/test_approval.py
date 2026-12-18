@@ -11,7 +11,7 @@ from tools.tests.fake_tools import add_tool
 from tools.tests.test_saving_work import BRANCH, LIMIT, WRITE, SavingWorkCase
 
 PULL_REQUEST = "https://example.com/pull/1"
-TESTS_TICKET = "  - {key: T-2, summary: Tests, difficulty: medium, kind: tests, covers: T-1, files: [t.txt], status: todo}\n"
+TESTS_TICKET = "  - {key: T-2, summary: Tests, difficulty: medium, kind: tests, covers: T-1, files: [tests/t.txt], status: todo}\n"
 
 
 class Approval(SavingWorkCase):
@@ -91,7 +91,7 @@ class Approval(SavingWorkCase):
         path = self.project / "tickets.yaml"
         path.write_text(path.read_text() + TESTS_TICKET)
         self.assertEqual(self.run_agent(WRITE), "built")
-        self.assertEqual(self.run_agent("open('t.txt', 'w').close()", lane="codex"), "review")
+        self.assertEqual(self.run_agent("import os; os.makedirs('tests', exist_ok=True); open('tests/t.txt', 'w').close()", lane="codex"), "review")
         self.assertEqual(list(self.sent()), ["main"])
         rows = {row["key"]: row["can_approve"] for row in self.controller().board()}
         self.assertEqual(rows, {"T-1": False, "T-2": True})

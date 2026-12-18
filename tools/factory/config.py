@@ -21,6 +21,7 @@ DEFAULT_STACK: dict[str, Any] = {
     "tests_dir": "tests/",
     "error_markers": ["Traceback (most recent call last)"],
     "checks": [],
+    "protected": [],  # files that change how the checks run, e.g. test and lint settings
 }
 
 

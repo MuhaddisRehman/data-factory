@@ -47,6 +47,19 @@ class ProtectRules(unittest.TestCase):
         for path in ("tools/gate.py", ".github/workflows/gates.yml", "AGENTS.md", "factory.yaml", "pyproject.toml"):
             self.assertTrue(gate.protect_violations("impl", [path]), path)
 
+    def test_the_stacks_check_settings_are_protected_outside_the_tests_folder(self):
+        stack = ["conftest.py", "*/conftest.py", "pytest.ini", "ruff.toml"]
+        for path in ("conftest.py", "app/conftest.py", "pytest.ini", "ruff.toml"):
+            self.assertTrue(gate.protect_violations("impl", [path], "tests/", stack), path)
+
+    def test_a_tests_ticket_may_add_a_conftest_inside_the_tests_folder(self):
+        stack = ["conftest.py", "*/conftest.py"]
+        self.assertEqual(gate.protect_violations("tests", ["tests/conftest.py"], "tests/", stack), [])
+        self.assertTrue(gate.protect_violations("impl", ["tests/conftest.py"], "tests/", stack))
+
+    def test_the_factorys_own_files_stay_protected_inside_any_folder_rule(self):
+        self.assertTrue(gate.protect_violations("tests", ["tools/gate.py"], "tools/", []))
+
     def test_commit_kind_trailer_beats_branch_name(self):
         tests_branch = "agent/claude/GAME-2-tests"
         self.assertEqual(gate.commit_kind("GAME-1: x\n\nAgent-Kind: impl\n", tests_branch), "impl")

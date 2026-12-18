@@ -1,10 +1,47 @@
 """Tickets and the pure scheduling rules. No I/O here, so every rule is unit-tested."""
 from __future__ import annotations
 
+import fnmatch
 from dataclasses import dataclass, field
 from typing import Any
 
 ACTIVE = "in_progress"
+
+# Paths no agent branch may touch in any project: they define the rules agents are graded by.
+# A stack adds its own (`stack.protected`): files that change how its checks run, such as test or lint
+# settings. pyproject.toml is here because it holds this repository's lint and test settings.
+PROTECTED = [
+    "tools/*",
+    ".github/*",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "factory.yaml",
+    "pyproject.toml",
+    "uv.lock",
+    ".pre-commit-config.yaml",
+]
+
+
+def protect_violations(kind: str | None, changed: list[str], tests_dir: str = "tests/",
+                       stack_protected: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """Pure rule check for one commit (or one diff), separate from git so it can be unit-tested.
+    `stack_protected` patterns do not apply inside the tests folder: there the tests rules decide, so a
+    tests ticket may still add a tests/conftest.py."""
+    if kind is None:
+        return []  # human work: review catches the rest
+    tests_dir = tests_dir.rstrip("/") + "/"
+    problems = []
+    for path in changed:
+        is_in_tests = path.startswith(tests_dir)
+        if any(fnmatch.fnmatch(path, pattern) for pattern in PROTECTED) or (
+                not is_in_tests and any(fnmatch.fnmatch(path, pattern) for pattern in stack_protected)):
+            problems.append(f"{path}: agents may not edit the rules they are graded by")
+        elif kind == "impl" and is_in_tests:
+            problems.append(f"{path}: implementation tickets may not edit tests")
+        elif kind == "tests" and not is_in_tests:
+            problems.append(f"{path}: test tickets may only edit {tests_dir}")
+    return problems
 
 
 @dataclass

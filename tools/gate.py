@@ -13,7 +13,6 @@ Output is kept short on purpose: failing lines plus a short tail, never a full l
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import os
 import re
 import subprocess
@@ -25,20 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tools.factory.config import load_config, stack_profile  # noqa: E402
+from tools.factory.model import PROTECTED, protect_violations  # noqa: E402,F401
 
-# Paths no agent branch may touch: they define the rules agents are graded by.
-# pyproject.toml is here because it holds the lint and test settings.
-PROTECTED = [
-    "tools/*",
-    ".github/*",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "GEMINI.md",
-    "factory.yaml",
-    "pyproject.toml",
-    "uv.lock",
-    ".pre-commit-config.yaml",
-]
 AGENT_BRANCH = re.compile(r"^agent/(?P<lane>[\w.-]+)/(?P<key>[\w.-]+?)-(?P<kind>impl|tests)$")
 KIND_TRAILER = re.compile(r"^Agent-Kind:\s*(impl|tests)\s*$", re.MULTILINE)
 FAIL_PREFIXES = ("FAIL", "ERROR", "E   ")
@@ -101,23 +88,7 @@ def commit_kind(message: str, branch: str) -> str | None:
     return match.group(1) if match else branch_kind(branch)
 
 
-def protect_violations(kind: str | None, changed: list[str], tests_dir: str = "tests/") -> list[str]:
-    """Pure rule check for one commit (or one diff), separate from git so it can be unit-tested."""
-    if kind is None:
-        return []  # human work: review catches the rest
-    tests_dir = tests_dir.rstrip("/") + "/"
-    problems = []
-    for path in changed:
-        if any(fnmatch.fnmatch(path, pattern) for pattern in PROTECTED):
-            problems.append(f"{path}: agents may not edit the rules they are graded by")
-        elif kind == "impl" and path.startswith(tests_dir):
-            problems.append(f"{path}: implementation tickets may not edit tests")
-        elif kind == "tests" and not path.startswith(tests_dir):
-            problems.append(f"{path}: test tickets may only edit {tests_dir}")
-    return problems
-
-
-def gate_protect(base: str, tests_dir: str) -> bool:
+def gate_protect(base: str, tests_dir: str, stack_protected: list[str]) -> bool:
     """Checks every commit since `base` against the rules for its own kind, so a combined
     impl+tests branch passes while a tests commit that edits app code still fails."""
     branch = current_branch()
@@ -134,7 +105,7 @@ def gate_protect(base: str, tests_dir: str) -> bool:
         sha, _, message = entry.partition("\x00")
         _, files = _run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", sha])
         changed = [line.strip() for line in files.splitlines() if line.strip()]
-        for problem in protect_violations(commit_kind(message, branch), changed, tests_dir):
+        for problem in protect_violations(commit_kind(message, branch), changed, tests_dir, stack_protected):
             problems.append(f"{sha[:8]} {problem}")
     if problems:
         print(f"[protect] FAILED on {branch}\n" + "\n".join(problems))
@@ -155,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
 
     selected = [*checks, "protect"] if args.gate == "all" else [args.gate]
     print(f"stack: {profile['name']}")
-    results = [gate_protect(args.base, profile["tests_dir"]) if name == "protect"
+    results = [gate_protect(args.base, profile["tests_dir"], profile["protected"]) if name == "protect"
                else run_check(checks[name], markers) for name in selected]
     if all(results):
         print("GATES PASSED")
