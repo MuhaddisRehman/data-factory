@@ -2,7 +2,8 @@
 
 Proposed Wed 2026-12-16 and audited twice that day (see "Audit" and "Second audit"). The
 smaller first version in "CTO review" is chosen; its work has not started. This is the main track. The animated workshop
-([workshop-desktop-app.md](workshop-desktop-app.md), scene milestones) is paused.
+([workshop-desktop-app.md](workshop-desktop-app.md), scene milestones) is **cut for now** (user, 2026-12-18):
+no scene or art work until the first testers have used Handoff. The engine work it produced stays.
 
 ## Goal
 Someone who has never used a terminal installs Handoff, describes what they want, and ends with a
@@ -111,8 +112,9 @@ the 56,000 of A's single session: the repeated start is the main suspect, not th
 - **Subscriptions stay on their own CLIs.** Claude Code, Codex and the others sign in and run as
   they do now. OmniRoute serves API keys, free providers and local models. Sending a consumer
   subscription through a proxy may break that provider's terms.
-- **Run and preview commands come from the stack profile.** The AI may write that profile; the
-  engine checks its format and runs commands as argument lists, never through a shell or `eval`.
+- **No per-stack code** (2026-12-18). A project gives three commands, `setup`, `check` and `try`,
+  plus tests and check-settings patterns (see "Their projects"). The AI may propose them; the
+  engine checks their format and runs them as argument lists, never through a shell or `eval`.
 
 ## Try a change before approving it
 Required by the user on 2026-12-16: whoever approves a change must be able to use that exact change
@@ -165,12 +167,49 @@ for features. They start after P4, not at the end.
 - **What to learn:** give everyone the same first task, and note where each one gets stuck, whether
   they finish without help, and what they ask for. Fix blockers before adding features.
 
-### Their projects: Next.js, and one Godot user (GDScript)
-**The AI works out the setup; we do not hand-build support per framework** (user, 2026-12-16).
-1. The user's own AI reads the project and proposes a stack profile as data: install, start, check,
-   test and preview commands, test file patterns, protected files.
-2. Handoff checks the format and tries it in a separate copy. Failures go back to the AI until it
-   works. The working profile is saved, reused, and can be viewed or edited.
+### Their projects: one contract, no per-stack code
+**Handoff knows no stacks** (user, 2026-12-18): it must not cater to each developer's own
+setup. A project tells Handoff three commands, and Handoff runs them as black boxes. It reads only
+their exit code and a short tail of their output:
+
+- `setup`: make a fresh copy ready, for example `npm ci`. It may be empty.
+- `check`: exit 0 means the change passes, for example `npm test && npm run lint`, or
+  `godot --headless --path . -s tests/run.gd`.
+- `try` (optional): start the app or game so a person can use it. It gets a port when one is asked for.
+
+With them come two lists of file patterns: **tests** (`**/*.test.tsx`, `tests/**`) and **check
+settings** (`package.json`, lock files, `project.godot`, test runner, lint config). Commands are
+argument lists, never run through a shell or `eval`.
+
+**First open of a project:**
+1. The user's own AI reads the project and proposes the contract as data. It is a proposal, not
+   code to run.
+2. Handoff checks the format, shows it in plain words, and the user confirms or edits it once.
+3. Handoff runs `setup` and `check` on a clean copy of the untouched project. If `check` fails
+   before any AI has worked, it says so: the project's checks are broken. It does not blame the
+   first ticket.
+4. The confirmed contract is saved outside the project, in the user's app data, and reused. It
+   can be viewed and edited in the app. No Handoff files are added to the user's repository.
+
+**Protection without knowing the stack** (all in Handoff's own code, 0 tokens):
+- The check runs on a clean copy of the exact commit (done in A1, `_run_gate_on`).
+- Before `check`, Handoff puts every file that matches the confirmed **tests** and **check
+  settings** patterns back to its version from before the AI worked. An implementation ticket that
+  weakened a test or a config file has no effect on the result, whatever the language. A tests
+  ticket keeps its own test changes.
+- Changed files outside the ticket's list are highlighted at approval, not silently accepted.
+- The prompt names no language. It says: read the project's own `AGENTS.md`, `CLAUDE.md` or
+  README, and "the check is: <command>".
+
+**What Handoff can and cannot promise:** it proves that *the project's own checks* passed on exactly
+this commit and that the AI did not change them. It does not prove the code is good. A project with
+no tests gets "it builds and runs, nothing else is checked", and Handoff offers "add a few tests"
+as the first ticket.
+
+**What this removes from the codebase:** `tools/gate.py` run from inside the project, the
+Python-only names in `PROTECTED`, `{python}` (bug 14 goes away with it), the pandas drafting
+template, `docs/stacks/godot.yaml`, and any plan to hand-build a Next.js or Godot profile.
+Handoff's own repository keeps its Python contract as its own project, like any other user.
 
 **Auto is the default** (user, 2026-12-16): opening a project asks once, "Let Handoff work
 automatically in this project?", and says plainly that agents can run commands and install
@@ -184,31 +223,18 @@ Fixed in code, even on auto: agents cannot edit the checks or their own feature'
 puts no secrets in prompts, and main changes only when the user approves. A separate copy is not a
 sandbox: an agent on auto can reach other files, so the CLI's own safety mode stays on.
 
-The notes below are things the proposed profile must get right, and what to test on one real
-Next.js and one real Godot project. They are not separate features to build.
-
-**React/Node first** (nothing exists for it yet):
-- Detect from `package.json` and the lock file: npm, pnpm or yarn, the dev command and port, and
-  the project's own lint, type-check, test and build scripts.
-- **Tests are found by pattern, not folder.** The gate knows one `tests_dir`, but React tests often
-  sit beside the code (`button.test.tsx`), so today's "do not edit tests" rule would miss them.
-- Each ticket's copy needs its own `node_modules`, installed from the lock file. `package.json`
-  scripts, the lock file and tool settings are protected; a new library is added through Handoff and
-  listed on the change's card.
-- `.env` files are not in git, so a copy has none. The user chooses which values the preview gets.
-  They are never put in a prompt. A preview must not use a real database without a clear choice.
-- A project with no tests still works: Handoff says what is not checked and offers to add a test
-  runner as the first change.
-- Try it opens the dev server inside the app, Before and After on separate ports.
-
-**Godot second:**
-- `docs/stacks/godot.yaml` has format, lint, test and smoke checks, but it expects fixed folders
-  (`game/`), its own test script, `gdtoolkit` and a console build of Godot on PATH. Handoff must
-  find or ask for the Godot program, and work with the project's real folders.
-- **Try it opens the game in its own window,** on the changed scene when there is one; Before and
-  After start one at a time. Showing it inside the app needs a web export, which comes later if at
-  all. Each run uses separate save data, so the user's own saves are safe.
-- Scene files (`.tscn`) conflict easily, so two tickets never edit the same scene at once.
+**What the proposing AI must get right, and what to test on one real Next.js and one real Godot
+project.** These are test cases for the proposal, not features to build:
+- Next.js: the package manager from the lock file; tests beside the code (`button.test.tsx`) caught
+  by the tests patterns; `setup` reuses an install keyed on the lock file hash, because a fresh
+  `npm ci` per check costs minutes; `.env` is not in git, so the user chooses which values `try`
+  gets, and they never go in a prompt.
+- Godot: the path to the Godot console program, which differs per computer and is saved with the
+  contract; the project's real folders; a project with no tests gets a smoke `check` (run headless
+  for a few seconds, fail on `SCRIPT ERROR`); `try` opens the game in its own window with separate
+  save data.
+- Scene files (`.tscn`) and lock files conflict easily, so two tickets that list the same one never
+  run at once. This rule is about files, not about Godot.
 
 ### Unclear or badly made tickets
 Raised by the user on 2026-12-16. Today nothing checks a ticket before work starts. An agent that
@@ -469,9 +495,9 @@ Each one ends with something a user can do.
 - [x] **P1 One base.** `chore/combine-app-and-engine` (local): CI, Set up page and engine together.
 - [ ] **P2 Never lose or strand work.** Bugs 1-13, Stop now, cancel one ticket. Nothing is pushed
       before approval. An agent's question is kept as a question, not a failure. Each bug gets a test; the factory tests pass on Windows as well as Linux.
-- [ ] **P3 Any project.** Open a folder; the AI works out the setup and Handoff proves it works,
-      including that the checks notice broken code. Checks run from the app with the project's own
-      tools (bug 14). AIs are connected once per user, with a choice of models, automatic picking,
+- [ ] **P3 Any project.** Open a folder; the AI proposes the `setup`/`check`/`try` contract, the
+      user confirms it, and Handoff proves `check` passes on the untouched project. The gate runs
+      from Handoff, not from the project, and restores protected files first (bug 14 goes away). AIs are connected once per user, with a choice of models, automatic picking,
       moving up after failure and separate limits. Tried on a Next.js, a Godot and a Python project.
 - [ ] **P4 Clear tickets, try, approve, undo.** Tickets are checked before building (see "Unclear or
       badly made tickets"). Passed work joins the draft version, which is checked as a whole;

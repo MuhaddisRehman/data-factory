@@ -23,8 +23,8 @@ from tools.tests.test_saving_work import BRANCH, LIMIT, WRITE, SavingWorkCase
 WAIT_SECONDS = 20
 SIGNED_OUT = "import sys; print('Not logged in. Please run /login'); sys.exit(1)"
 WRITE_TESTS = "import re; t = open('.factory/task.md').read(); " \
-              "open('t.txt' if 'Kind: tests' in t else 'feature.txt', 'a').write('work\\n')"
-TESTS_TICKET = "  - {key: T-2, summary: Tests, difficulty: easy, kind: tests, covers: T-1, files: [t.txt], status: todo}\n"
+              "__import__('os').makedirs('tests', exist_ok=True); open('tests/t.txt' if 'Kind: tests' in t else 'feature.txt', 'a').write('work\\n')"
+TESTS_TICKET = "  - {key: T-2, summary: Tests, difficulty: easy, kind: tests, covers: T-1, files: [tests/t.txt], status: todo}\n"
 
 
 def wait_until(is_ready) -> bool:

@@ -4,21 +4,26 @@
 
 # The stack profile: where code and tests live, and the checks `python tools/gate.py all` runs, in order.
 # Swap this block to point the factory at another stack (docs/stacks/godot.yaml is a Godot example).
-# `{python}` is replaced with the interpreter running the gate.
+# `{python}` is replaced with the interpreter running the gate. `-P` keeps the project folder off the
+# import path, so a file such as pytest.py in the project cannot stand in for the real tool.
 stack:
   name: python
   source_dir: app/
   tests_dir: tests/
   error_markers: ["Traceback (most recent call last)"]
+  # Files that change how the checks run. No agent may edit them, except inside tests_dir, where the
+  # tests rules decide (a tests ticket may add tests/conftest.py).
+  protected: ["conftest.py", "*/conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "ruff.toml",
+              ".ruff.toml", "sitecustomize.py", "usercustomize.py", "*.pth", ".coveragerc"]
   checks:
     - name: lint
-      run: ["{python}", "-m", "ruff", "check", "app", "tests"]
-      fix: "{python} -m ruff check --fix app tests"
+      run: ["{python}", "-P", "-m", "ruff", "check", "app", "tests"]
+      fix: "{python} -P -m ruff check --fix app tests"
     - name: format
-      run: ["{python}", "-m", "ruff", "format", "--check", "app", "tests"]
-      fix: "{python} -m ruff format app tests"
+      run: ["{python}", "-P", "-m", "ruff", "format", "--check", "app", "tests"]
+      fix: "{python} -P -m ruff format app tests"
     - name: test
-      run: ["{python}", "-m", "pytest", "-q", "tests"]
+      run: ["{python}", "-P", "-m", "pytest", "-q", "tests"]
     - name: smoke
       run: ["{python}", "-m", "app.smoke"]
 

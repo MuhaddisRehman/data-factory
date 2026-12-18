@@ -1,5 +1,8 @@
 # Workshop desktop app: plan
 
+> **Cut for now (2026-12-18).** No scene, art or animation work until the first testers have
+> used Handoff. See `end-to-end-product.md`, the main track. The engine work from WS-1 is kept.
+
 Written Mon 2026-12-14. Revised Tue 2026-12-15 after an outside audit and a second review pass (see
 "Audit changes"). The stack and scope are approved; work starts at M0. The art style, code signing,
 product name and licensing are still open (see "Decisions still open").
