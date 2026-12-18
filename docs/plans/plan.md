@@ -56,10 +56,24 @@ Most of the code was written with Claude Code, working from these plans.
 
 ## Resume here
 
-1. Run the gates in CI on every pull request (`.github/workflows/gates.yml`).
-2. Finish the desktop app on its own branch and pull request.
-3. Build the Docker image and run one real ticket with `isolation: docker`.
-4. Run more A/B/C rounds. These spend subscription usage.
+Updated 2026-12-18. Main track: `end-to-end-product.md`. The workshop animation is cut for now.
+
+**Where things are**
+- PR #2 (`fix/A1-false-ready`) and PR #3 (`test/A1-regression-suite`, on top of #2) are open. Merge #2 first.
+- PR #3: the gate checks a clean copy of the exact commit; 17 false-ready regression tests;
+  263 tests OK, gates pass. Also holds the architecture audit and the product audit (`reports/`).
+- Handoff is now **stack-agnostic** (decided 2026-12-18): a project gives `setup`, `check`, `try`
+  plus tests and check-settings patterns. See "Their projects" in `end-to-end-product.md`.
+- GitHub cannot protect branches on this free private repo. A local `.git/hooks/pre-push` blocks
+  pushes to main and force pushes (override: `ALLOW_UNSAFE_PUSH=1`). Rollback tag:
+  `rollback/2026-12-18-main`.
+
+**Next step:** [p3-handoff-owns-the-check.md](p3-handoff-owns-the-check.md), waiting for the user's
+go-ahead. Branch `feat/P3-handoff-owns-the-check` from `test/A1-regression-suite`. It also fixes the
+"restore protected files" paragraph in `end-to-end-product.md` to "reject, don't restore".
+
+**First tester:** a Godot user, intern level. Before setting him up, ask: OS, Godot version, tests,
+git or GitHub, which AI. See `reports/Handoff product audit.md`.
 
 ## Check that the repo works
 
