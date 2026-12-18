@@ -13,19 +13,20 @@
     data-factory dashboard            # the results in the browser (Streamlit)
     data-factory app                  # the app: live lanes, tickets (Draft it), history
     data-factory demo --app           # the app over the demo's simulated lanes
+    data-factory serve                # the engine for the desktop app (no page; prints a handshake)
+    data-factory serve --demo         # the same over a fresh demo project with simulated lanes
 
 `python -m tools.factory ...` works the same way.
 """
 from __future__ import annotations
 
 import argparse
-import json
 from collections import defaultdict
 from pathlib import Path
 
 from .config import enabled_lanes, load_config
-from .engine import Dispatcher
-from .model import blockers, lane_may_take, pick_ticket
+from .engine import Dispatcher, read_runs
+from .model import blockers, eligible_lanes, lane_may_take, ready_tickets
 from .queues import make_queue
 from .routing import describe, lane_records
 
@@ -33,10 +34,7 @@ APP_PORT = 8591
 
 
 def _run_history(config: dict) -> list[dict]:
-    path = Path(config["root"]) / ".factory" / "runs.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return read_runs(Path(config["root"]))
 
 
 def cmd_plan(config: dict) -> None:
@@ -44,18 +42,20 @@ def cmd_plan(config: dict) -> None:
     tickets = queue.tickets()
     by_key = {t.key: t for t in tickets}
     lanes = enabled_lanes(config)
+    is_alone = config.get("queue") != "jira" and config.get("push_before_approval") is not True
     print(f"worker: {config.get('worker')}   lanes: {', '.join(lanes) or 'none enabled'}\n")
     for name, lane in lanes.items():
-        pick = pick_ticket(tickets, name, lane)
+        pick = next(iter(ready_tickets(tickets, name, lane, lanes if is_alone else None)), None)
         print(f"  {name:8} -> {pick.key + ': ' + pick.summary if pick else 'nothing ready'}")
     print()
     for t in tickets:
         if t.status != "todo":
             continue
-        reasons = sorted({r for name in (list(lanes) or [""]) for r in blockers(t, by_key, name)})
+        reasons = sorted({r for name in (list(lanes) or [""]) for r in blockers(t, by_key, name, is_alone)})
         print(f"  {t.key:10} {'ready' if not reasons else 'blocked: ' + '; '.join(reasons)}")
-        candidates = [name for name, lane in lanes.items()
-                      if lane_may_take(t, name, lane) and not blockers(t, by_key, name)]
+        names = (eligible_lanes(t, by_key, lanes) if is_alone
+                 else [name for name, lane in lanes.items() if lane_may_take(t, name, lane)])
+        candidates = [name for name in names if not blockers(t, by_key, name, is_alone)]
         if config.get("routing") == "learned" and not t.lane and len(candidates) > 1:
             records = lane_records(_run_history(config), t.kind, t.difficulty)
             print(f"  {'':10} routing ({t.kind}, {t.difficulty}): {describe(candidates, records)}")
@@ -121,7 +121,9 @@ def cmd_app(config: dict, port: int, should_open_browser: bool) -> None:
     from .app_ui.controller import Controller
     from .app_ui.server import serve
 
-    serve(Controller(config), port, should_open_browser)
+    controller = Controller(config)
+    controller.prepare_settings()
+    serve(controller, port, should_open_browser)
 
 
 def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> None:
@@ -135,6 +137,35 @@ def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> N
     project = run_demo(target, should_run_part_two=False)
     print("\nPart 1 is done. In the app: Tickets > New ticket, describe it, Draft it, Create, then Start.\n")
     serve(Controller(demo_config(project), rng=random.Random(ROUTING_SEED)), port, should_open_browser)
+
+
+def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str],
+              sessions: int | None = None, pace: float | None = None) -> None:
+    """The desktop app's engine. Everything except the handshake line goes to stderr, so the
+    desktop shell can read stdout without the demo's or the lanes' chatter in the way."""
+    import os
+    import random
+    import sys
+    import tempfile
+
+    from .app_ui.controller import Controller
+    from .app_ui.server import serve_headless
+    from .demo import ROUTING_SEED, demo_config, make_workspace
+
+    handshake_out = sys.stdout
+    sys.stdout = sys.stderr  # for the rest of this process
+    if is_demo:
+        if pace:  # the simulated agents think this long per attempt, so the scene can be watched
+            os.environ["DF_SIM_THINKING_SECONDS"] = str(pace)
+        parent = Path(tempfile.mkdtemp(prefix="workshop-demo-"))
+        config = demo_config(make_workspace(parent))
+        controller = Controller(config, rng=random.Random(ROUTING_SEED))
+    else:
+        controller = Controller(load_config(project.resolve()) if project else load_config())
+    if sessions:  # try several sessions per lane without editing lanes.local.yaml
+        for lane in (controller.config.get("lanes") or {}).values():
+            lane["sessions"] = sessions
+    serve_headless(controller, port, tuple(origins), handshake_out=handshake_out)
 
 
 def main() -> None:
@@ -158,6 +189,16 @@ def main() -> None:
     bench.add_argument("condition", choices=["A", "B", "C"])
     bench.add_argument("--dry-run", action="store_true", help="simulated agents: no subscription, no tokens")
     sub.add_parser("dashboard", help="open the results dashboard in your browser")
+    serve_parser = sub.add_parser("serve", help="the engine for the desktop app")
+    serve_parser.add_argument("--project", type=Path, default=None, help="project folder")
+    serve_parser.add_argument("--demo", action="store_true", help="a fresh demo project instead")
+    serve_parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
+    serve_parser.add_argument("--allow-origin", action="append", default=[],
+                              help="another page origin to accept, e.g. the dev server's")
+    serve_parser.add_argument("--sessions", type=int, default=None,
+                              help="run this many sessions of every lane (for trying it out)")
+    serve_parser.add_argument("--pace", type=float, default=None,
+                              help="with --demo: seconds each simulated attempt takes (default 1)")
     gate = sub.add_parser("gate", add_help=False)
     gate.add_argument("gate_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -181,6 +222,9 @@ def main() -> None:
         from .bench import run_condition
 
         run_condition(args.condition, is_dry_run=args.dry_run)
+        return
+    if args.command == "serve":
+        cmd_serve(args.project, args.demo, args.port, args.allow_origin, args.sessions, args.pace)
         return
     if args.command == "demo":
         if args.app:

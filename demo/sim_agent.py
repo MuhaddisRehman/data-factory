@@ -16,6 +16,7 @@ same format as the real CLI it imitates. The numbers are made up and the output 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -31,7 +32,8 @@ TICKET_KEY = re.compile(r"^# Ticket (\S+):", re.MULTILINE)
 RETRY_MARKER = "Your previous attempt failed"
 RESUME_MARKER = "hit its usage limit"  # in the task when another lane left unfinished work
 LIMIT_MESSAGE = "[simulated] usage limit reached, try again later"
-THINKING_SECONDS = 1.0
+# `data-factory serve --demo --pace N` slows the simulated agents down, so the scene can be watched
+THINKING_SECONDS = float(os.environ.get("DF_SIM_THINKING_SECONDS") or 1.0)
 SIMULATED_CONTEXT_TOKENS = 24_000  # roughly what a real agent reads before it starts
 CHARACTERS_PER_TOKEN = 4
 SIMULATED_PRICE_PER_OUTPUT_TOKEN = 0.000_075

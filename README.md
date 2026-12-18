@@ -93,6 +93,13 @@ websites cannot drive the factory through your browser.
 
 ## Use it with your own subscriptions
 
+**In the app (recommended).** Run `uv run data-factory app` once. The **Set up** page opens and
+guides you: install and sign in to your AIs, test each one, turn it on, choose where finished work
+goes, then write the first ticket. On Linux it can also add Handoff to your applications menu, so
+you do not need the terminal again.
+
+**Or in the terminal:**
+
 1. **Log in to your CLIs** once, as you normally would: `claude` and/or `codex login`.
 2. **Run the setup check:**
    ```bash
@@ -119,9 +126,13 @@ websites cannot drive the factory through your browser.
 
 Real lanes spend your plan's usage. When a lane hits its limit, the factory rests that lane
 (`cooldown_minutes`) and puts the ticket back in the queue. If the lane had already written
-something, that unfinished work is committed and pushed on its branch (`resume_branch` on the
+something, that unfinished work is committed on its branch (`resume_branch` on the
 ticket), and the next lane starts from it, told to continue rather than start over. The gates
 still check every commit against the ticket's original base, the unfinished one included.
+
+Nothing is pushed until you press **Approve and send to GitHub** on a finished ticket in the app. That
+pushes the exact commit that passed its checks and opens a pull request if `gh` is installed. Teams whose
+computers hand work to each other can turn this off: see `push_before_approval` in `docs/TEAM.md`.
 
 ### Tickets
 
@@ -187,7 +198,8 @@ take goes to the lane with the lowest **expected cost per finished ticket** of t
 3. A lane without a known cost is scored at the typical cost of the others, so it is judged on
    its pass rate alone.
 
-Rules always win over routing: `takes`, a ticket's own `lane:`, and "tests by a different lane".
+Rules win over routing: a ticket's own `lane:` always, and `takes` and "tests by a different lane" whenever
+another lane can do it. With only one AI on, it does everything, and the review note says who wrote the tests.
 Busy lanes and lanes resting after a usage limit are left out, so a ticket never waits for a lane
 that is not free. `data-factory plan` shows the numbers behind each choice, and the run log shows
 each decision, for example:

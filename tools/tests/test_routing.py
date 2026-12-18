@@ -68,6 +68,10 @@ class LaneRecordsCount(unittest.TestCase):
         record = lane_records(rows, "impl", "medium")["claude"]
         self.assertEqual((record.passes, record.failures), (1, 0))
 
+    def test_a_ticket_that_was_only_checked_again_says_nothing_about_the_lane(self):
+        rows = [run_row("claude", "review") | {"attempts": 0}]
+        self.assertEqual(lane_records(rows, "impl", "medium"), {})
+
     def test_posterior_pulls_a_small_sample_toward_half(self):
         self.assertAlmostEqual(LaneRecord(passes=1).posterior_pass_rate, 2 / 3)
         self.assertAlmostEqual(LaneRecord().posterior_pass_rate, 0.5)
@@ -186,7 +190,7 @@ class DispatcherRouting(unittest.TestCase):
 
     def test_a_busy_lane_is_passed_over(self):
         dispatcher = self.dispatcher()
-        dispatcher.busy_lanes.add("codex")
+        dispatcher.busy["codex"] = dispatcher.sessions["codex"]  # every codex session at work
         ticket = Ticket(key="T-1", summary="s")
         self.assertTrue(dispatcher._is_routed_here(ticket, "claude", [ticket]))
 

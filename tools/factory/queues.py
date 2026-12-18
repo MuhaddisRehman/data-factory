@@ -27,6 +27,9 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+STALE_LOCK_SECONDS = 10.0  # the lock is held for milliseconds; an older one was left by a crash
+
+
 class YamlQueue:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -40,7 +43,13 @@ class YamlQueue:
                 fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.close(fd)
                 break
-            except FileExistsError:
+            except (FileExistsError, PermissionError) as exc:
+                # Windows answers PermissionError while another thread is deleting the lock
+                if isinstance(exc, PermissionError) and os.name != "nt":
+                    raise
+                if self._is_lock_stale():
+                    self.lock_path.unlink(missing_ok=True)
+                    continue
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"queue locked: {self.lock_path} (delete it if no dispatcher is running)")
                 time.sleep(0.05)
@@ -48,6 +57,12 @@ class YamlQueue:
             yield
         finally:
             self.lock_path.unlink(missing_ok=True)
+
+    def _is_lock_stale(self) -> bool:
+        try:
+            return time.time() - self.lock_path.stat().st_mtime > STALE_LOCK_SECONDS
+        except OSError:  # released in the meantime
+            return False
 
     def _read(self) -> dict[str, Any]:
         """The queue file; a file that does not exist yet is an empty queue."""
@@ -228,6 +243,8 @@ def ticket_from_issue(issue: dict[str, Any], statuses: dict[str, str]) -> Ticket
         claimed_at=state.get("at", "") if status == "in_progress" else "",
         branch=state.get("branch", ""),
         built_lane=state.get("built_lane", ""),
+        ready_commit=state.get("ready_commit", ""),
+        published=state.get("published", ""),
         resume_branch="" if state.get("resume_branch") == CLEARED else state.get("resume_branch", ""),
     )
 

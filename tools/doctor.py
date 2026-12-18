@@ -15,29 +15,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LOCAL = ROOT / "lanes.local.yaml"
-
-LOCAL_TEMPLATE = """# Your personal settings. Gitignored: never committed, never shared.
-# Anything here overrides factory.yaml (except `stack`, which only factory.yaml sets).
-
-worker: "{worker}"
-
-# "yaml" to work solo from tickets.yaml; "jira" once a second person joins (see docs/TEAM.md).
-queue: yaml
-
-# Turn on the lanes you have subscriptions or hardware for.
-lanes:
-  claude:
-    enabled: false
-  gemini:
-    enabled: false
-  codex:
-    enabled: false
-  antigravity:
-    enabled: false
-  local:
-    enabled: false
-"""
 
 
 def check(label: str, ok: bool, fix: str = "") -> bool:
@@ -45,24 +22,14 @@ def check(label: str, ok: bool, fix: str = "") -> bool:
     return ok
 
 
-def version_of(cmd: list[str]) -> str:
-    exe = shutil.which(cmd[0]) or cmd[0]
-    try:
-        out = subprocess.run([exe] + cmd[1:], capture_output=True, text=True, timeout=30)
-        return (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr).strip() else ""
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-
 def main() -> int:
     print("Factory doctor\n")
-    if not LOCAL.exists():
-        name = version_of(["git", "config", "user.name"]) or "my-machine"
-        LOCAL.write_text(LOCAL_TEMPLATE.format(worker=name), encoding="utf-8")
-        print(f"Created {LOCAL.name}. Edit it: enable your lanes, then re-run this.\n")
-
     sys.path.insert(0, str(ROOT))
-    from tools.factory.config import enabled_lanes, load_config, stack_profile
+    from tools.factory.config import LOCAL_FILE, enabled_lanes, load_config, stack_profile
+    from tools.factory.setup import ensure_local_settings
+
+    if ensure_local_settings(ROOT):
+        print(f"Created {LOCAL_FILE}. Turn your lanes on in the app's Set up page, or in this file.\n")
 
     config = load_config(ROOT)
     problems = 0

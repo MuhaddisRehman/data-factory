@@ -17,10 +17,9 @@ const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 const PERCENT = 100;
 const STORAGE_SEEN_LANDING = "handoff.seenLanding";
-const STORAGE_RUN_STARTED = "handoff.runStartedAt";
 const STORAGE_RELOADED_FOR_TOKEN = "handoff.reloadedForToken";
 const KEY_PATTERN = /(?<![/\w-])\b[A-Z][A-Z0-9]*-\d+\b(?![/\w-])/g;
-const VIEWS = ["landing", "control", "insights"];
+const VIEWS = ["landing", "control", "insights", "setup"];
 
 const COLUMNS = [
     { status: "todo", title: "Queue", isOptional: false },
@@ -35,7 +34,7 @@ const STATE_LABELS = {
     waiting: "Waiting for a ticket",
     resting: "Usage limit · resting",
     drafting: "Drafting a ticket",
-    stopped: "Ready",
+    stopped: "On",
     off: "Off",
 };
 const DIFFICULTIES = ["easy", "medium", "hard"];
@@ -43,6 +42,7 @@ const KIND_LABELS = { impl: "code", tests: "tests" };
 
 // Log lines worth a moment, first match wins. `tone` colours it, `icon` picks the glyph.
 const MOMENT_KINDS = [
+    { name: "error", pattern: /^error: |^factory stopped: |worktree failed|is not (installed|signed in); /, tone: "bad", icon: "alert" },
     { name: "handoff", pattern: /continues the unfinished work/, tone: "handoff", icon: "handoff" },
     { name: "limit", pattern: /hit its usage limit/, tone: "warn", icon: "pause" },
     { name: "saved", pattern: /saved its unfinished work/, tone: "warn", icon: "save" },
@@ -88,6 +88,7 @@ const app = {
     composerOpener: null,
     isDrafting: false,
     isReachable: true,
+    problem: "", // the app answers, but with an error (e.g. a ticket file it cannot read)
 };
 
 // ------------------------------------------------------------------ helpers
@@ -227,7 +228,10 @@ function percent(fraction) {
 
 function localTime(isoText) {
     const when = new Date(isoText);
-    return Number.isNaN(when.getTime()) ? "" : when.toLocaleTimeString([], { hour12: false });
+    if (Number.isNaN(when.getTime())) return "";
+    const time = when.toLocaleTimeString([], { hour12: false });
+    const isToday = when.toDateString() === new Date().toDateString();
+    return isToday ? time : `${when.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 }
 
 function plural(count, word, pluralWord = `${word}s`) {
@@ -257,6 +261,7 @@ function showView(name) {
     if (name !== "landing") localStorage.setItem(STORAGE_SEEN_LANDING, "1");
     if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
     if (name === "insights" || name === "landing") refreshHistory(true);
+    if (name === "setup") refreshSetup();
     $(".main").scrollTo(0, 0);
 }
 
@@ -267,19 +272,11 @@ function initialView() {
 }
 
 // ------------------------------------------------------------------ run status
-function updateRunStatus(isRunning) {
-    if (isRunning && !app.runStartedAt) {
-        const stored = Number(localStorage.getItem(STORAGE_RUN_STARTED));
-        app.runStartedAt = stored || Date.now();
-        localStorage.setItem(STORAGE_RUN_STARTED, String(app.runStartedAt));
-    } else if (!isRunning && app.runStartedAt) {
-        app.runStartedAt = null;
-        localStorage.removeItem(STORAGE_RUN_STARTED);
-    } else if (!isRunning) {
-        localStorage.removeItem(STORAGE_RUN_STARTED);
-    }
+function updateRunStatus(isRunning, isStopping, startedAtSeconds) {
+    app.runStartedAt = isRunning ? startedAtSeconds * 1000 : null;
     $("#start").hidden = isRunning;
-    $("#stop").hidden = !isRunning;
+    $("#stop").hidden = !isRunning || isStopping;
+    $("#stop-now").hidden = !isStopping;
     $("#nt-autostart-row").hidden = isRunning;
     tickTimer();
 }
@@ -290,6 +287,19 @@ function tickTimer() {
     if (!app.isReachable) {
         pill.dataset.status = "error";
         label.textContent = "App not reachable";
+        pill.title = "";
+        return;
+    }
+    if (app.problem) {
+        pill.dataset.status = "error";
+        label.textContent = "Something is wrong";
+        pill.title = app.problem;
+        return;
+    }
+    pill.title = "";
+    if (app.data?.is_stopping) {
+        pill.dataset.status = "stopped";
+        label.textContent = "Finishing current work…";
         return;
     }
     const isRunning = Boolean(app.data?.is_running);
@@ -300,6 +310,24 @@ function tickTimer() {
 }
 
 // ------------------------------------------------------------------ lanes
+// An AI that is on and has nothing known to be wrong with it.
+function isUsable(lane) {
+    return lane.is_enabled && !lane.problem;
+}
+
+function laneLabel(lane) {
+    if (["working", "drafting", "resting"].includes(lane.state)) return STATE_LABELS[lane.state];
+    if (lane.problem) return lane.is_enabled ? lane.problem : `Off · ${lane.problem.toLowerCase()}`;
+    if (lane.is_waiting_for_review) return "Waiting for your review";
+    if (lane.state !== "stopped") return STATE_LABELS[lane.state] || lane.state;
+    if (!lane.is_checked) return "Checking…";
+    return lane.is_tested ? "Ready" : "On · not tested yet"; // "Ready" only once it passed its test
+}
+
+function hasAnotherAi(name) {
+    return (app.data?.lanes || []).some(lane => lane.name !== name && isUsable(lane));
+}
+
 function laneBody(lane) {
     if (lane.state === "working") {
         const [key, ...rest] = String(lane.ticket || "").split(": ");
@@ -314,10 +342,17 @@ function laneBody(lane) {
         const remaining = Math.min(PERCENT, (lane.rest_seconds / total) * PERCENT);
         return `<div class="lane-rest"><span>Back in</span><strong class="mono">${shortClock(lane.rest_seconds)}</strong></div>
             <div class="progress resting"><span style="width:${remaining.toFixed(1)}%"></span></div>
-            <p class="lane-hint">Its work is saved for the next AI.</p>`;
+            <p class="lane-hint">${hasAnotherAi(lane.name) ? "Another AI can carry on its work." : "Its work is saved. It tries again then."}</p>`;
     }
     if (lane.state === "drafting") {
         return `<p class="lane-hint">Reading the project to draft a ticket…</p><div class="progress indeterminate"></div>`;
+    }
+    if (lane.problem && lane.is_enabled) {
+        return `<p class="lane-hint">${esc(lane.problem_detail)}</p>
+            <button type="button" class="button small" data-open-setup>Open Set up</button>`;
+    }
+    if (lane.is_waiting_for_review) {
+        return '<p class="lane-hint">Enough finished changes are waiting for you. Approve some and work carries on.</p>';
     }
     const takes = lane.takes || [];
     return `<div class="takes"><span class="takes-label">Takes</span>${DIFFICULTIES.map(difficulty =>
@@ -327,18 +362,20 @@ function laneBody(lane) {
 function laneCard(lane) {
     const isRunning = Boolean(app.data?.is_running);
     const isPulsing = (app.pulseUntil[lane.name] || 0) > Date.now();
-    const switchTitle = isRunning ? "Stop the factory to switch AIs on or off" : `Switch ${lane.name} ${lane.is_enabled ? "off" : "on"}`;
-    return `<article class="lane-card s-${esc(lane.state)}${lane.is_enabled ? "" : " is-off"}${isPulsing ? " is-pulsing" : ""}"
+    const isStuckOff = Boolean(lane.problem) && !lane.is_enabled;
+    const switchTitle = isRunning ? "Stop the factory to switch AIs on or off"
+        : isStuckOff ? `${lane.problem_detail} Fix it in Set up.` : `Switch ${lane.name} ${lane.is_enabled ? "off" : "on"}`;
+    return `<article class="lane-card s-${esc(lane.state)}${lane.is_enabled ? "" : " is-off"}${lane.problem && lane.is_enabled ? " is-broken" : ""}${isPulsing ? " is-pulsing" : ""}"
             style="--lane:${laneColour(lane.name)}">
         <div class="lane-head">
             ${avatar(lane.name)}
             <div class="lane-id">
                 <span class="lane-name">${esc(lane.name)}</span>
-                <span class="lane-state"><span class="state-dot"></span>${esc(STATE_LABELS[lane.state] || lane.state)}</span>
+                <span class="lane-state"><span class="state-dot"></span>${esc(laneLabel(lane))}</span>
             </div>
             <label class="switch" title="${esc(switchTitle)}">
                 <input type="checkbox" role="switch" data-lane-toggle="${esc(lane.name)}" aria-label="${esc(lane.name)} on"
-                    ${lane.is_enabled ? "checked" : ""} ${isRunning ? "disabled" : ""}>
+                    ${lane.is_enabled ? "checked" : ""} ${isRunning || isStuckOff ? "disabled" : ""}>
                 <span class="switch-track" aria-hidden="true"></span>
             </label>
         </div>
@@ -356,7 +393,8 @@ function renderLanes(lanes) {
     });
     patchKeyed($("#lanes"), lanes.map(lane => ({ key: lane.name, html: laneCard(lane) })));
     const onCount = lanes.filter(lane => lane.is_enabled).length;
-    $("#lanes-meta").textContent = `${onCount} of ${lanes.length} on`;
+    const brokenCount = lanes.filter(lane => lane.is_enabled && lane.problem).length;
+    $("#lanes-meta").textContent = `${onCount} of ${lanes.length} on${brokenCount ? ` · ${brokenCount} can't work` : ""}`;
 }
 
 // ------------------------------------------------------------------ board
@@ -388,7 +426,12 @@ function ticketCard(ticket) {
         <p class="ticket-summary">${esc(ticket.summary)}</p>
         <div class="tags">${tags}</div>
         ${blocked.length ? `<ul class="blocked">${blocked.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
-        ${ticket.note ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
+        ${ticket.published ? `<p class="ticket-note">Approved. ${/^https:\/\//.test(ticket.published)
+            ? `<a href="${esc(ticket.published)}" target="_blank" rel="noreferrer">Open the pull request</a>`
+            : `Sent as ${esc(ticket.published)}; open its pull request on GitHub.`}</p>` : ""}
+        ${ticket.note && !ticket.published ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
+        ${ticket.can_approve ? `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
+            title="Uploads this change and opens a pull request">Approve and send to GitHub</button>` : ""}
         ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">Put back in the queue</button>` : ""}
     </article>`;
 }
@@ -562,7 +605,8 @@ function watchForHandoffs(lines) {
     lines.filter(line => !app.seenLines.has(line)).forEach(line => {
         const parsed = parseLogLine(line);
         if (/hit its usage limit/.test(parsed.text)) {
-            showBanner("limit", `${parsed.lane} hit its usage limit. Its unfinished work goes to the next free AI.`);
+            showBanner("limit", `${parsed.lane} hit its usage limit. ${hasAnotherAi(parsed.lane)
+                ? "Its unfinished work goes to the next free AI." : "Its unfinished work is saved until it can continue."}`);
             pulseLanes([parsed.lane]);
         }
         const handoff = parsed.text.match(/^(\S+) continues the unfinished work of (\S+)/);
@@ -600,7 +644,7 @@ function pulseLanes(names) {
 function renderLanding(data) {
     $("#live-project").textContent = data.project || "–";
     setHtml($("#live-lanes"), data.lanes.length
-        ? data.lanes.map(lane => `<span class="live-lane${lane.is_enabled ? "" : " is-off"}" style="--lane:${laneColour(lane.name)}">
+        ? data.lanes.map(lane => `<span class="live-lane${isUsable(lane) ? "" : " is-off"}" style="--lane:${laneColour(lane.name)}">
             <span class="live-lane-dot"></span>${esc(lane.name)}</span>`).join("")
         : "none yet");
     $("#live-queue").textContent = String(data.board.filter(ticket => ticket.status === "todo").length);
@@ -613,7 +657,7 @@ function renderLanding(data) {
     if (app.history) {
         const totals = historyTotals(app.history);
         $("#live-runs").textContent = String(totals.runs);
-        $("#live-pass").textContent = totals.runs ? percent(totals.passed / totals.runs) : "–";
+        $("#live-pass").textContent = totals.judged ? percent(totals.passed / totals.judged) : "–";
     }
 }
 
@@ -624,8 +668,10 @@ function historyTotals(history) {
     return {
         runs: sum("runs"),
         passed: sum("passed"),
+        judged: sum("judged"),
         limits: sum("limits"),
         cost: sum("cost"),
+        unknownCosts: sum("unknown_costs"),
         handoffs: (history.runs || []).filter(run => run.resumed_from).length,
     };
 }
@@ -639,8 +685,10 @@ function renderKpis(history) {
     const totals = historyTotals(history);
     setHtml($("#kpis"), [
         kpiTile("Runs", String(totals.runs), `${plural(totals.passed, "passed", "passed")}`),
-        kpiTile("Pass rate", totals.runs ? percent(totals.passed / totals.runs) : "–", "of every run, all AIs"),
-        kpiTile("Spend", money(totals.cost, 2), totals.passed ? `${money(totals.cost / totals.passed)} per pass` : "no passes yet"),
+        kpiTile("Pass rate", totals.judged ? percent(totals.passed / totals.judged) : "–", "of runs that were not cut short"),
+        kpiTile("Cost at API prices", totals.unknownCosts === totals.runs ? "–" : money(totals.cost, 2),
+            totals.unknownCosts ? `${plural(totals.unknownCosts, "run")} with no known cost`
+                : totals.passed ? `${money(totals.cost / totals.passed)} per pass` : "no passes yet"),
         kpiTile("Usage limits hit", String(totals.limits), "an AI ran out mid-ticket", totals.limits ? "warn" : ""),
         kpiTile("Handoffs", `⇄ ${totals.handoffs}`, "runs that continued another AI's work", "handoff"),
     ].join(""));
@@ -657,16 +705,19 @@ function renderScorecard(scorecard) {
         if (!groups.length || groups[groups.length - 1].name !== name) groups.push({ name, kind: row.kind, rows: [] });
         groups[groups.length - 1].rows.push(row);
     });
-    const head = `<thead><tr><th>AI</th><th class="num">Runs</th><th class="num">Passed</th><th>Pass rate</th>
+    const head = `<thead><tr><th>AI</th><th class="num">Runs</th><th class="num">Passed</th><th title="Careful with few runs: it starts at one half and moves with every result">Estimated pass rate</th>
         <th class="num">Avg cost</th><th class="num">Cost per finished ticket</th></tr></thead>`;
+    // With no cost on record nobody is "cheapest" yet, and one AI alone is not a comparison.
+    const isCheapest = (group, index) => index === 0 && group.rows[0].cost_per_success !== null
+        && group.rows.filter(row => row.cost_per_success !== null).length > 1;
     const body = groups.map(group => `<tbody>
         <tr class="group-row"><th colspan="6"><span class="pill kind-${esc(group.kind)}">${esc(KIND_LABELS[group.kind] || group.kind)}</span>
             ${esc(group.name.split(" · ")[1] || "")}</th></tr>
-        ${group.rows.map((row, index) => `<tr class="${index === 0 ? "is-cheapest" : ""}">
-            <td>${laneChip(row.lane)}${index === 0 ? '<span class="badge good">cheapest</span>' : ""}</td>
+        ${group.rows.map((row, index) => `<tr class="${isCheapest(group, index) ? "is-cheapest" : ""}">
+            <td>${laneChip(row.lane)}${isCheapest(group, index) ? '<span class="badge good">cheapest</span>' : ""}</td>
             <td class="num">${row.runs}</td><td class="num">${row.passes}</td>
-            <td><span class="rate"><span class="rate-bar"><span style="width:${(row.pass_rate * PERCENT).toFixed(0)}%;--lane:${laneColour(row.lane)}"></span></span>
-                <span class="mono">${Number(row.pass_rate).toFixed(2)}</span></span></td>
+            <td>${row.runs === 0 ? '<span class="muted">no runs yet</span>' : `<span class="rate"><span class="rate-bar"><span style="width:${(row.pass_rate * PERCENT).toFixed(0)}%;--lane:${laneColour(row.lane)}"></span></span>
+                <span class="mono">${Number(row.pass_rate).toFixed(2)}</span></span>`}</td>
             <td class="num">${money(row.mean_cost)}</td><td class="num strong">${money(row.cost_per_success)}</td>
         </tr>`).join("")}</tbody>`).join("");
     setHtml($("#scorecard"), head + body);
@@ -687,8 +738,10 @@ function renderLaneStats(lanes) {
 }
 
 function outcomeBadge(outcome) {
-    const tone = ["review", "built", "done"].includes(outcome) ? "good" : outcome === "quota" ? "warn" : "bad";
-    const label = outcome === "quota" ? "usage limit" : outcome;
+    const labels = { quota: "usage limit", stopped: "stopped by you", unavailable: "AI not set up", needs_human: "needs you" };
+    const tone = ["review", "built", "done"].includes(outcome) ? "good"
+        : ["quota", "stopped", "unavailable"].includes(outcome) ? "warn" : "bad";
+    const label = labels[outcome] || outcome;
     return `<span class="badge ${tone}">${esc(label)}</span>`;
 }
 
@@ -735,6 +788,11 @@ function isComposerOpen() {
 }
 
 function openComposer() {
+    if (hasNoAi()) { // an AI has to be on, and able to work, before it can draft or take a ticket
+        toast("Set up an AI that can work first.");
+        showView("setup");
+        return;
+    }
     if (app.view === "landing") showView("control");
     app.composerOpener = document.activeElement;
     const composer = $("#composer");
@@ -907,8 +965,12 @@ async function refresh() {
     try {
         data = await api("/api/state");
         app.isReachable = true;
+        app.problem = "";
     } catch (error) {
-        app.isReachable = false;
+        app.isReachable = !(error instanceof TypeError); // fetch throws TypeError when nobody answers
+        const problem = app.isReachable ? error.message : "";
+        if (problem && problem !== app.problem) showError(error);
+        app.problem = problem;
         tickTimer();
         return;
     }
@@ -920,15 +982,19 @@ async function refresh() {
     assignLaneColours(data.lanes);
     $("#project-name").textContent = data.project || "";
     document.title = data.project ? `Handoff · ${data.project}` : "Handoff";
-    updateRunStatus(Boolean(data.is_running));
+    updateRunStatus(Boolean(data.is_running), Boolean(data.is_stopping), Number(data.started_at) || Date.now() / 1000);
     watchForHandoffs(data.log);
     renderLanes(data.lanes);
     renderBoard(data.board);
     renderLog(data.log);
     renderLanding(data);
+    updateSetup(data);
     fillSelect($("#nt-template"), data.templates);
-    // Only AIs that are on can draft: one that is off is usually not set up on this machine.
-    fillSelect($("#nt-lane"), data.lanes.filter(lane => lane.is_enabled).map(lane => lane.name));
+    // Only AIs that are on and can work are offered for drafting.
+    fillSelect($("#nt-lane"), data.lanes.filter(isUsable).map(lane => lane.name));
+    $("#nt-tests-by").textContent = data.lanes.filter(isUsable).length > 1
+        ? "Another AI writes its tests once this is built."
+        : "The same AI writes its tests once this is built. Turn on a second AI for an independent check.";
     if (app.view !== "control") refreshHistory();
 }
 
@@ -942,8 +1008,8 @@ function isTyping(target) {
 
 function bindEvents() {
     $("#logo").addEventListener("click", () => showView("landing"));
-    $("#landing-open").addEventListener("click", () => showView("control"));
-    $("#landing-open-top").addEventListener("click", () => showView("control"));
+    $("#landing-open").addEventListener("click", () => showView(hasNoAi() ? "setup" : "control"));
+    $("#landing-open-top").addEventListener("click", () => showView(hasNoAi() ? "setup" : "control"));
     $("#landing-write").addEventListener("click", openComposer);
     $("#onboarding-new").addEventListener("click", openComposer);
     document.querySelectorAll(".view-tab").forEach(tab =>
@@ -951,12 +1017,19 @@ function bindEvents() {
     document.querySelectorAll(".segment").forEach(segment =>
         segment.addEventListener("click", () => showActivity(segment.dataset.activity)));
 
-    $("#start").addEventListener("click", () => runAction("/api/start"));
+    $("#start").addEventListener("click", () => {
+        if (hasNoAi()) showView("setup");
+        else runAction("/api/start");
+    });
     $("#stop").addEventListener("click", () => runAction("/api/stop"));
+    $("#stop-now").addEventListener("click", () => runAction("/api/stop-now"));
     $("#new-ticket-button").addEventListener("click", openComposer);
     $("#banner-close").addEventListener("click", hideBanner);
 
     const lanes = $("#lanes");
+    lanes.addEventListener("click", event => {
+        if (event.target.closest("[data-open-setup]")) showView("setup");
+    });
     lanes.addEventListener("change", event => {
         const box = event.target.closest("input[data-lane-toggle]");
         if (!box) return;
@@ -977,7 +1050,19 @@ function bindEvents() {
         const retry = event.target.closest("button[data-retry]");
         if (retry) {
             retry.disabled = true;
-            api("/api/tickets/retry", { key: retry.dataset.retry }).then(refresh).catch(showError);
+            api("/api/tickets/retry", { key: retry.dataset.retry }).then(refresh).catch(error => {
+                retry.disabled = false;
+                showError(error);
+            });
+            return;
+        }
+        const approve = event.target.closest("button[data-approve]");
+        if (approve) {
+            approve.disabled = true;
+            api("/api/tickets/approve", { key: approve.dataset.approve }).then(refresh).catch(error => {
+                approve.disabled = false;
+                showError(error);
+            });
             return;
         }
         const link = event.target.closest("[data-goto]");
@@ -1024,6 +1109,7 @@ function bindEvents() {
 function start() {
     if (/Mac|iPhone|iPad/.test(navigator.platform || "")) $("#nt-draft-kbd").textContent = "⌘ ↵";
     bindEvents();
+    bindSetup();
     syncTestFiles();
     showActivity("moments");
     showView(initialView());
