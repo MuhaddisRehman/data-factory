@@ -31,6 +31,14 @@ tickets.yaml ──> lanes (your claude, your codex, ...) ──> one git worktr
                                     review branch  <──────────┘    + one row in .factory/runs.jsonl
 ```
 
+![Handoff's control room during the demo: sim-codex hit its usage limit on DEMO-5, and sim-claude picked up its unfinished work](docs/images/handoff-control-room.png)
+
+*Handoff, the data-factory app, during `data-factory demo --app`: one lane ran out of usage halfway
+through DEMO-5 and the other continued its unfinished work. The Insights tab below shows the
+learned routing table that decides who gets the next ticket.*
+
+![Handoff's Insights tab: runs, pass rate, cost, usage limits and handoffs, and the "Who gets the next ticket" table](docs/images/handoff-insights.png)
+
 **Your subscriptions, your logins.** data-factory never holds an API key or a shared account.
 Each lane runs the official CLI on your computer, logged in as you, and uses your plan's limits.
 
