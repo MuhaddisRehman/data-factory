@@ -343,6 +343,189 @@ class Contract(unittest.TestCase):
         self.assertFalse(run_check(failing, folder)[0])
         self.assertFalse(run_check(marked, folder, ("SCRIPT ERROR",))[0])
 
+    def test_empty_verification_is_not_success(self):
+        from tools.factory.checks import run_all
+        from tools.factory.config import project_contract
+
+        with tempfile.TemporaryDirectory() as folder:
+            for contract in ({}, {"checks": []}, {"checks": None}):
+                self.assertFalse(run_all(project_contract({"contract": contract}), Path(folder))[0])
+            contract = {"checks": [{"name": "lint", "run": [sys.executable, "-V"]}]}
+            self.assertFalse(run_all(contract, Path(folder), names=["test"])[0])
+
+    def test_unavailable_or_timed_out_check_blocks_success(self):
+        from tools.factory.checks import run_all
+
+        with tempfile.TemporaryDirectory() as folder:
+            passing = {"name": "version", "run": [sys.executable, "-V"]}
+            for command in ([], [str(Path(folder) / "missing")], [sys.executable, "-c", "import time; time.sleep(5)"]):
+                check = {"name": "test", "run": command, "timeout": 1}
+                self.assertFalse(run_all({"checks": [passing, check]}, Path(folder))[0])
+
+    def test_pytest_requires_execution_but_allows_partial_skips(self):
+        from tools.factory.checks import run_check
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            check = {"name": "test", "run": [sys.executable, "-P", "-m", "pytest", "-q"]}
+            self.assertFalse(run_check(check, folder)[0])
+            (folder / "test_sample.py").write_text(
+                "import pytest\ndef test_optional(): pytest.skip()\ndef test_sum(): assert 1 + 1 == 2\n"
+            )
+            self.assertTrue(run_check(check, folder)[0])
+            self.assertFalse(run_check(check, folder, runner=lambda *_: (0, ""))[0])
+
+    @staticmethod
+    def _junit(*children: str) -> str:
+        cases = "".join(f'<testcase classname="t" name="c{i}">{child}</testcase>' for i, child in enumerate(children))
+        return f'<testsuites><testsuite name="s">{cases}</testsuite></testsuites>'
+
+    @staticmethod
+    def _fake_pytest(xml: str | None, code: int = 0):
+        calls = []
+
+        def runner(command, folder, timeout):
+            calls.append(command)
+            options = command[:command.index("--")] if "--" in command else command
+            reports = [arg.partition("=")[2] for arg in options if arg.startswith("--junitxml=")]
+            if reports and xml is not None:
+                Path(reports[-1]).write_text(xml)
+            return code, "output"
+
+        return runner, calls
+
+    def test_direct_pytest_detection_handles_interpreter_options(self):
+        from tools.factory.checks import run_check
+        detected = [
+            ["pytest", "-q"], ["python3", "-m", "pytest"], ["python3", "-O", "-E", "-s", "-m", "pytest"],
+            ["python3", "-W", "error", "-X", "dev", "-m", "pytest"], ["python3", "-OEs", "-mpytest"],
+            ["python3.12", "-BWerror", "-Xdev", "-mpytest", "-q"], ["python", "-I", "-Bm", "pytest"],
+            ["/usr/bin/python3.exe", "--check-hash-based-pycs", "never", "-m", "pytest"],
+        ]
+        plain = [
+            ["python3", "script.py", "-m", "pytest"], ["python3", "-c", "pass", "-m", "pytest"],
+            ["python3", "-W", "-m", "pytest"], ["python3", "-X", "-mpytest"], ["python3", "-", "-m", "pytest"],
+            ["python3", "--", "-m", "pytest"], ["python3", "-m", "pytest_cov"], ["tox", "-m", "pytest"],
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            for command in detected + plain:
+                runner, calls = self._fake_pytest(self._junit(""))
+                ok, message = run_check({"name": "t", "run": command}, Path(folder), (), runner)
+                self.assertTrue(ok, (command, message))
+                added = [arg for arg in calls[0] if arg.startswith("--junitxml=")]
+                self.assertEqual(bool(added), command in detected, command)
+                if command in plain:
+                    self.assertEqual(calls[0], command)
+
+    def test_pytest_separator_keeps_later_arguments_positional(self):
+        from tools.factory.checks import run_check
+        with tempfile.TemporaryDirectory() as folder:
+            runner, calls = self._fake_pytest(self._junit(""))
+            command = ["pytest", "-q", "--", "--junitxml=literal.xml", "--junit-xml", "x.xml"]
+            ok, message = run_check({"name": "t", "run": command}, Path(folder), (), runner)
+            self.assertTrue(ok, message)
+            sent = calls[0]
+            self.assertEqual(sent[:2], ["pytest", "-q"])
+            self.assertTrue(sent[2].startswith("--junitxml=") and not sent[2].endswith("literal.xml"))
+            self.assertEqual(sent[3:], command[2:])
+            self.assertFalse((Path(folder) / "literal.xml").exists())
+
+    def test_explicit_report_destinations_receive_fresh_report_even_on_failure(self):
+        from tools.factory.checks import run_check
+        failing = self._junit("<failure message='no'/>")
+        forms = {
+            "out/a.xml": ["--junitxml", "out/a.xml"], "b.xml": ["--junit-xml=b.xml"],
+            "-dash.xml": ["--junitxml=-dash.xml"], "last.xml": ["--junitxml=first.xml", "--junit-xml", "last.xml"],
+        }
+        for name, options in forms.items():
+            with tempfile.TemporaryDirectory() as folder:
+                runner, calls = self._fake_pytest(failing, code=1)
+                ok, _ = run_check({"name": "t", "run": ["pytest", *options]}, Path(folder), (), runner)
+                self.assertFalse(ok, name)
+                self.assertEqual((Path(folder) / name).read_text(), failing, name)
+                self.assertEqual(len([arg for arg in calls[0] if "junit" in arg]), 1, calls[0])
+                self.assertFalse((Path(folder) / "first.xml").exists())
+
+    def test_missing_report_keeps_existing_destination_untouched(self):
+        from tools.factory.checks import run_check
+        for code in (0, 1):
+            with tempfile.TemporaryDirectory() as folder:
+                existing = Path(folder) / "report.xml"
+                existing.write_text(self._junit(""))
+                runner, _ = self._fake_pytest(None, code=code)
+                ok, _ = run_check({"name": "t", "run": ["pytest", "--junitxml=report.xml"]}, Path(folder), (), runner)
+                self.assertFalse(ok, code)
+                self.assertEqual(existing.read_text(), self._junit(""))
+
+    def test_identical_fresh_reports_are_accepted(self):
+        from tools.factory.checks import run_check
+        xml = self._junit("", "<skipped/>")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "same.xml").write_text(xml)
+            for command in (["pytest"], ["pytest"], ["pytest", "--junitxml=same.xml"], ["pytest", "--junitxml=same.xml"]):
+                runner, _ = self._fake_pytest(xml)
+                ok, message = run_check({"name": "t", "run": command}, Path(folder), (), runner)
+                self.assertTrue(ok, (command, message))
+
+    def test_unusable_pytest_results_fail(self):
+        from tools.factory.checks import run_check
+        reports = {
+            "missing": None, "empty file": "", "malformed": "<testsuites><testsuite>", "wrong root": "<html/>",
+            "no tests": self._junit(), "all skipped": self._junit("<skipped/>", "<skipped type='pytest.xfail'/>"),
+            "failure": self._junit("", "<failure/>"), "error": self._junit("", "<error/>"),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            for label, xml in reports.items():
+                runner, _ = self._fake_pytest(xml)
+                ok, _ = run_check({"name": "t", "run": ["python3", "-m", "pytest"]}, Path(folder), (), runner)
+                self.assertFalse(ok, label)
+
+    def test_missing_report_path_fails_without_running(self):
+        from tools.factory.checks import run_check
+        with tempfile.TemporaryDirectory() as folder:
+            for options in (["--junitxml"], ["--junit-xml", "-q"], ["--junitxml="], ["--junit-xml="]):
+                runner, calls = self._fake_pytest(self._junit(""))
+                ok, message = run_check({"name": "t", "run": ["pytest", *options]}, Path(folder), (), runner)
+                self.assertFalse(ok, options)
+                self.assertIn("Missing pytest report path", message)
+                self.assertEqual(calls, [])
+
+    def test_real_repeated_pytest_runs(self):
+        import importlib.util
+        from tools.factory.checks import run_check
+        if importlib.util.find_spec("pytest") is None:
+            self.skipTest("pytest not installed")
+        base = [sys.executable, "-B", "-E", "-s", "-W", "default", "-mpytest", "-q", "-p", "no:cacheprovider"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "test_ok.py").write_text("def test_ok():\n    assert True\n")
+            for _ in range(2):
+                ok, message = run_check({"name": "ok", "run": [*base, "test_ok.py", "--junitxml=reports/ok.xml"]}, root)
+                self.assertTrue(ok, message)
+                self.assertIn("test_ok", (root / "reports" / "ok.xml").read_text())
+            (root / "test_skip.py").write_text("import pytest\n\n@pytest.mark.skip\ndef test_skip():\n    pass\n")
+            for _ in range(2):
+                ok, message = run_check({"name": "skip", "run": [*base, "--", "test_skip.py"]}, root)
+                self.assertFalse(ok, message)
+                self.assertIn("No tests ran", message)
+            (root / "test_bad.py").write_text("def test_bad():\n    assert False\n")
+            ok, _ = run_check({"name": "bad", "run": [*base, "test_bad.py", "--junit-xml", "bad.xml"]}, root)
+            self.assertFalse(ok)
+            self.assertIn("<failure", (root / "bad.xml").read_text())
+
+    def test_explicit_pytest_reports_are_preserved_and_must_be_fresh(self):
+        from tools.factory.checks import run_check
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "test_sample.py").write_text("def test_sum(): assert 1 + 1 == 2\n")
+            for args in (["--junitxml=first.xml"], ["--junit-xml", "second.xml"]):
+                report = folder / args[-1].split("=")[-1]
+                check = {"name": "test", "run": [sys.executable, "-m", "pytest", "-q", *args]}
+                self.assertTrue(run_check(check, folder)[0])
+                self.assertIn("test_sum", report.read_text())
+                self.assertFalse(run_check(check, folder, runner=lambda *_: (0, ""))[0])
+
     def test_every_check_runs_so_the_agent_hears_every_failure(self):
         from tools.factory.checks import run_all
 

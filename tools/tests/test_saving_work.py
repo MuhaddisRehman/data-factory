@@ -71,10 +71,10 @@ class SavingWorkCase(unittest.TestCase):
     def run_agent(self, script: str, fix: str = "", lane: str = "claude", check: list[str] | None = None,
                   **config) -> str:
         """One ticket, worked on by an agent that runs `script` on every attempt. `check` is the
-        project's one check (none: every change passes)."""
+        project's one check (default: check the committed diff)."""
         self.log: list[str] = []
         checks = [{"name": "format", "run": ["python", "-c", "pass"], "fix": fix}] if fix else []
-        checks += [{"name": "gate", "run": check}] if check else []
+        checks.append({"name": "gate", "run": check or ["git", "-c", "core.whitespace=cr-at-eol", "diff", "--check", "HEAD^", "HEAD"]})
         settings = {
             "root": str(self.project), "worker": "me", "queue": "yaml", "worktrees_dir": "../worktrees",
             "max_attempts": 2, "main_branch": "main", "contract": {"checks": checks},
@@ -268,6 +268,17 @@ class SavingWork(SavingWorkCase):
         self.put_back()
         self.assertEqual(self.run_agent("pass", lane="codex"), "needs_human")
         self.assertIn("feature.txt", self.files_on("agent/codex/T-1-impl"))
+
+    def test_no_checks_cannot_reach_review(self):
+        self.assertEqual(self.run_agent(WRITE, contract={}), "needs_human")
+        self.assertFalse(self.ticket().ready_commit)
+        self.assertIn("no checks selected", self.ticket().note)
+
+    def test_skipped_only_cannot_reach_review(self):
+        script = "open('test_sample.py', 'w').write('import pytest\\ndef test_sample(): pytest.skip()\\n')"
+        self.assertEqual(self.run_agent(script, check=[sys.executable, "-m", "pytest", "-q"]), "needs_human")
+        self.assertFalse(self.ticket().ready_commit)
+        self.assertIn("No tests ran", self.ticket().note)
 
     # ---- the project's own checks, run by the factory
     def test_a_project_whose_check_is_not_python_reaches_review(self):
