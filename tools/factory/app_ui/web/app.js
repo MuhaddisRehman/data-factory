@@ -47,6 +47,7 @@ const MOMENT_KINDS = [
     { name: "limit", pattern: /hit its usage limit/, tone: "warn", icon: "pause" },
     { name: "saved", pattern: /saved its unfinished work/, tone: "warn", icon: "save" },
     { name: "failed", pattern: /gates failed/, tone: "bad", icon: "cross" },
+    { name: "nothing", pattern: /attempt \d+: no changes$/, tone: "bad", icon: "cross" },  // said done, changed nothing
     { name: "passed", pattern: /gates passed/, tone: "good", icon: "check" },
     { name: "review", pattern: /-> review/, tone: "good", icon: "flag" },
     { name: "built", pattern: /built; waiting/, tone: "good", icon: "box" },
