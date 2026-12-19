@@ -154,7 +154,7 @@ class Sessions(unittest.TestCase):
         lines: list[str] = []
         dispatcher = self.dispatcher(
             {"claude": lane(sessions=2)}, worktrees_dir="worktrees",
-            contract={"checks": [{"name": "diff", "run": ["git", "diff", "--check", "HEAD^", "HEAD"]}]},
+            contract={"checks": [{"name": "diff", "run": ["git", "-c", "core.whitespace=cr-at-eol", "diff", "--check", "HEAD^", "HEAD"]}]},
         )
         dispatcher._log = lines.append
         (self.root / "worktrees" / "T-1-claude").mkdir(parents=True)  # git is faked here

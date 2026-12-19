@@ -74,7 +74,7 @@ class SavingWorkCase(unittest.TestCase):
         project's one check (default: check the committed diff)."""
         self.log: list[str] = []
         checks = [{"name": "format", "run": ["python", "-c", "pass"], "fix": fix}] if fix else []
-        checks.append({"name": "gate", "run": check or ["git", "diff", "--check", "HEAD^", "HEAD"]})
+        checks.append({"name": "gate", "run": check or ["git", "-c", "core.whitespace=cr-at-eol", "diff", "--check", "HEAD^", "HEAD"]})
         settings = {
             "root": str(self.project), "worker": "me", "queue": "yaml", "worktrees_dir": "../worktrees",
             "max_attempts": 2, "main_branch": "main", "contract": {"checks": checks},
