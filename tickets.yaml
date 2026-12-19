@@ -1,0 +1,56 @@
+tickets:
+- key: DF-1
+  summary: Add count_missing(frame) to count missing values per column
+  difficulty: easy
+  kind: impl
+  files:
+  - app/profiling.py
+  acceptance:
+  - 'count_missing(frame: pd.DataFrame) -> dict[str, int] in app/profiling.py returns
+    a dict mapping each column name to the Python int count of missing values (NaN,
+    None, NaT) in that column'
+  - 'Given a DataFrame with mixed missing and non-missing values (e.g. {''price'':
+    [1.0, None, 3.0], ''name'': [''a'', ''b'', None]}), returns {''price'': 1, ''name'':
+    1}'
+  - 'Given a DataFrame with no missing values (e.g. {''a'': [1, 2], ''b'': [''x'',
+    ''y'']}), returns {''a'': 0, ''b'': 0}'
+  - 'Given a DataFrame with an all-missing column (e.g. {''empty'': [None, float(''nan'')]}),
+    returns {''empty'': 2}'
+  - Given an empty DataFrame with no columns (pd.DataFrame()), returns {}
+  - 'Given an empty DataFrame with columns and zero rows (pd.DataFrame(columns=[''a'',
+    ''b''])), returns {''a'': 0, ''b'': 0}'
+  - 'Given a single-row DataFrame (e.g. {''a'': [None], ''b'': [42]}), returns {''a'':
+    1, ''b'': 0}'
+  - Does not mutate the input DataFrame
+  status: review
+  branch: agent/codex/DF-1-impl
+  built_lane: codex
+  note: 'Reviewed together with DF-2: branch agent/antigravity/DF-2-tests ready; open
+    the PR manually'
+- key: DF-2
+  summary: 'Tests for DF-1: Add count_missing(frame) to count missing values per column'
+  difficulty: easy
+  kind: tests
+  covers: DF-1
+  files:
+  - tests/test_profiling.py
+  acceptance:
+  - 'count_missing(frame: pd.DataFrame) -> dict[str, int] in app/profiling.py returns
+    a dict mapping each column name to the Python int count of missing values (NaN,
+    None, NaT) in that column'
+  - 'Given a DataFrame with mixed missing and non-missing values (e.g. {''price'':
+    [1.0, None, 3.0], ''name'': [''a'', ''b'', None]}), returns {''price'': 1, ''name'':
+    1}'
+  - 'Given a DataFrame with no missing values (e.g. {''a'': [1, 2], ''b'': [''x'',
+    ''y'']}), returns {''a'': 0, ''b'': 0}'
+  - 'Given a DataFrame with an all-missing column (e.g. {''empty'': [None, float(''nan'')]}),
+    returns {''empty'': 2}'
+  - Given an empty DataFrame with no columns (pd.DataFrame()), returns {}
+  - 'Given an empty DataFrame with columns and zero rows (pd.DataFrame(columns=[''a'',
+    ''b''])), returns {''a'': 0, ''b'': 0}'
+  - 'Given a single-row DataFrame (e.g. {''a'': [None], ''b'': [42]}), returns {''a'':
+    1, ''b'': 0}'
+  - Does not mutate the input DataFrame
+  status: review
+  note: branch agent/antigravity/DF-2-tests ready; open the PR manually
+  branch: agent/antigravity/DF-2-tests
