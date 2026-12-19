@@ -343,6 +343,51 @@ class Contract(unittest.TestCase):
         self.assertFalse(run_check(failing, folder)[0])
         self.assertFalse(run_check(marked, folder, ("SCRIPT ERROR",))[0])
 
+    def test_empty_verification_is_not_success(self):
+        from tools.factory.checks import run_all
+        from tools.factory.config import project_contract
+
+        with tempfile.TemporaryDirectory() as folder:
+            for contract in ({}, {"checks": []}, {"checks": None}):
+                self.assertFalse(run_all(project_contract({"contract": contract}), Path(folder))[0])
+            contract = {"checks": [{"name": "lint", "run": [sys.executable, "-V"]}]}
+            self.assertFalse(run_all(contract, Path(folder), names=["test"])[0])
+
+    def test_unavailable_or_timed_out_check_blocks_success(self):
+        from tools.factory.checks import run_all
+
+        with tempfile.TemporaryDirectory() as folder:
+            passing = {"name": "version", "run": [sys.executable, "-V"]}
+            for command in ([], [str(Path(folder) / "missing")], [sys.executable, "-c", "import time; time.sleep(5)"]):
+                check = {"name": "test", "run": command, "timeout": 1}
+                self.assertFalse(run_all({"checks": [passing, check]}, Path(folder))[0])
+
+    def test_pytest_requires_execution_but_allows_partial_skips(self):
+        from tools.factory.checks import run_check
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            check = {"name": "test", "run": [sys.executable, "-P", "-m", "pytest", "-q"]}
+            self.assertFalse(run_check(check, folder)[0])
+            (folder / "test_sample.py").write_text(
+                "import pytest\ndef test_optional(): pytest.skip()\ndef test_sum(): assert 1 + 1 == 2\n"
+            )
+            self.assertTrue(run_check(check, folder)[0])
+            self.assertFalse(run_check(check, folder, runner=lambda *_: (0, ""))[0])
+
+    def test_explicit_pytest_reports_are_preserved_and_must_be_fresh(self):
+        from tools.factory.checks import run_check
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "test_sample.py").write_text("def test_sum(): assert 1 + 1 == 2\n")
+            for args in (["--junitxml=first.xml"], ["--junit-xml", "second.xml"]):
+                report = folder / args[-1].split("=")[-1]
+                check = {"name": "test", "run": [sys.executable, "-m", "pytest", "-q", *args]}
+                self.assertTrue(run_check(check, folder)[0])
+                self.assertIn("test_sum", report.read_text())
+                self.assertFalse(run_check(check, folder, runner=lambda *_: (0, ""))[0])
+
     def test_every_check_runs_so_the_agent_hears_every_failure(self):
         from tools.factory.checks import run_all
 

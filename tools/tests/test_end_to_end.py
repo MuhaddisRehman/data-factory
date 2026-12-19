@@ -92,6 +92,7 @@ class TwoPeopleOneQueue(unittest.TestCase):
         return {
             "root": str(self.clone), "worker": worker, "queue": "yaml", "worktrees_dir": "../wt",
             "max_attempts": 2, "max_open_agent_prs": 0, "remote": "origin", "main_branch": "main",
+            "contract": {"checks": [{"name": "diff", "run": ["git", "diff", "--check", "HEAD^", "HEAD"]}]},
             "push_before_approval": True,  # two people: each must see the other's branches
             "lanes": {lane: {"enabled": True, "takes": takes, "limit_patterns": ["usage limit"],
                              "command": [sys.executable, str(self.tmp / "fake_lane.py"), mode]}},

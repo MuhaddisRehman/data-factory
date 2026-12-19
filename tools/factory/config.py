@@ -149,6 +149,8 @@ def project_contract(config: dict[str, Any]) -> dict[str, Any]:
             " `check_settings` and drop `source_dir`."
         )
     contract = _merge(DEFAULT_CONTRACT, config.get("contract") or {})
+    if contract["checks"] is None:
+        contract["checks"] = []
     for key in ("tests", "check_settings", "error_markers"):
         contract[key] = [str(item) for item in _as_list(contract[key])]
     contract["setup"] = [_as_list(command) for command in _as_list(contract["setup"])]

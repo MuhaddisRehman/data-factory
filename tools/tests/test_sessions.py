@@ -152,7 +152,10 @@ class Sessions(unittest.TestCase):
 
     def test_a_session_says_when_it_codes_and_runs_the_gates(self):
         lines: list[str] = []
-        dispatcher = self.dispatcher({"claude": lane(sessions=2)}, worktrees_dir="worktrees")
+        dispatcher = self.dispatcher(
+            {"claude": lane(sessions=2)}, worktrees_dir="worktrees",
+            contract={"checks": [{"name": "diff", "run": ["git", "diff", "--check", "HEAD^", "HEAD"]}]},
+        )
         dispatcher._log = lines.append
         (self.root / "worktrees" / "T-1-claude").mkdir(parents=True)  # git is faked here
 
