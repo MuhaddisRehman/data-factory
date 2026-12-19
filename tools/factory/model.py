@@ -7,40 +7,42 @@ from typing import Any
 
 ACTIVE = "in_progress"
 
-# Paths no agent branch may touch in any project: they define the rules agents are graded by.
-# A stack adds its own (`stack.protected`): files that change how its checks run, such as test or lint
-# settings. pyproject.toml is here because it holds this repository's lint and test settings.
+# Files that steer an AI agent in any project, whatever its language: no agent may edit them. The
+# project's contract adds its own `check_settings` (test and lint settings, the checks' own scripts).
 PROTECTED = [
-    "tools/*",
-    ".github/*",
     "AGENTS.md",
     "CLAUDE.md",
     "GEMINI.md",
-    "factory.yaml",
-    "pyproject.toml",
-    "uv.lock",
-    ".pre-commit-config.yaml",
+    ".claude/*",
+    ".mcp.json",
+    ".github/*",
+    ".husky/*",
 ]
+DEFAULT_TESTS = ("tests/*",)
 
 
-def protect_violations(kind: str | None, changed: list[str], tests_dir: str = "tests/",
-                       stack_protected: list[str] | tuple[str, ...] = ()) -> list[str]:
+def _matches(path: str, patterns: list[str] | tuple[str, ...]) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
+
+
+def protect_violations(kind: str | None, changed: list[str],
+                       tests: list[str] | tuple[str, ...] = DEFAULT_TESTS,
+                       check_settings: list[str] | tuple[str, ...] = ()) -> list[str]:
     """Pure rule check for one commit (or one diff), separate from git so it can be unit-tested.
-    `stack_protected` patterns do not apply inside the tests folder: there the tests rules decide, so a
-    tests ticket may still add a tests/conftest.py."""
+    `tests` and `check_settings` are the contract's patterns. Check settings do not apply to test files:
+    there the tests rules decide, so a tests ticket may still add a tests/conftest.py."""
     if kind is None:
         return []  # human work: review catches the rest
-    tests_dir = tests_dir.rstrip("/") + "/"
+    shown_tests = ", ".join(tests) or "none"
     problems = []
     for path in changed:
-        is_in_tests = path.startswith(tests_dir)
-        if any(fnmatch.fnmatch(path, pattern) for pattern in PROTECTED) or (
-                not is_in_tests and any(fnmatch.fnmatch(path, pattern) for pattern in stack_protected)):
+        is_test = _matches(path, tests)
+        if _matches(path, PROTECTED) or (not is_test and _matches(path, check_settings)):
             problems.append(f"{path}: agents may not edit the rules they are graded by")
-        elif kind == "impl" and is_in_tests:
+        elif kind == "impl" and is_test:
             problems.append(f"{path}: implementation tickets may not edit tests")
-        elif kind == "tests" and not is_in_tests:
-            problems.append(f"{path}: test tickets may only edit {tests_dir}")
+        elif kind == "tests" and not is_test:
+            problems.append(f"{path}: test tickets may only edit test files ({shown_tests})")
     return problems
 
 
@@ -186,8 +188,8 @@ def covering_ticket(built: Ticket, tickets: list[Ticket]) -> Ticket | None:
 
 
 def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: str = "",
-                 tests_dir: str = "tests/", resumed_from: str = "", is_retry: bool = False,
-                 is_cut_off: bool = False) -> str:
+                 tests: list[str] | tuple[str, ...] = DEFAULT_TESTS, resumed_from: str = "",
+                 is_retry: bool = False, is_cut_off: bool = False, check_command: str = "") -> str:
     lines = [
         f"# Ticket {ticket.key}: {ticket.summary}",
         "",
@@ -195,20 +197,23 @@ def build_prompt(ticket: Ticket, covered: Ticket | None = None, last_failure: st
         "",
         f"Kind: {ticket.kind}",
     ]
+    shown_tests = ", ".join(tests)
     if ticket.kind == "tests":
-        lines.append(f"Edit only files in {tests_dir}. Do not change application code.")
+        lines.append(f"Edit only test files (matching {shown_tests}). Do not change application code.")
         if covered:
             lines.append(f"You are writing tests for {covered.key} ({covered.summary}), already implemented here.")
     else:
-        lines.append(f"Do not edit anything in {tests_dir}.")
+        lines.append(f"Do not edit test files (matching {shown_tests}).")
     if resumed_from:
         lines += ["", (RETRY_NOTE if is_retry else CUT_OFF_NOTE if is_cut_off else RESUME_NOTE).format(lane=resumed_from)]
     if ticket.files:
         lines += ["", "Files:"] + [f"- {f}" for f in ticket.files]
     if ticket.acceptance:
         lines += ["", "Acceptance:"] + [f"- {a}" for a in ticket.acceptance]
-    lines += ["", "Before finishing, run: python tools/gate.py test",
-              "Do not run the other gates: the factory formats your code and runs every gate after you "
+    before = (f"Before finishing, run the project's tests: {check_command}" if check_command
+              else "Before finishing, make sure the project's tests pass.")
+    lines += ["", before,
+              "Do not run the other checks: the factory formats your code and runs every check after you "
               "finish, and gives you back only what failed."]
     if last_failure:
         lines += ["", "Your previous attempt failed these gates. Fix the cause:", "```", last_failure, "```"]

@@ -1,18 +1,18 @@
-# Stack profile for a Godot 4.7 game: the checks game-factory originally hard-coded.
-# To use it, replace the `stack:` block in factory.yaml with this one.
+# Contract for a Godot 4 game: the checks game-factory originally hard-coded.
+# To use it, replace the `contract:` block in factory.yaml with this one.
 # Needs gdtoolkit (pip install gdtoolkit==4.5.0) and a Godot *console* binary on PATH as `godot`.
-stack:
+contract:
   name: godot
-  source_dir: game/
-  tests_dir: game/tests/
   # Lines that mean a script broke even when Godot exits 0.
   error_markers: ["SCRIPT ERROR", "Parse Error", "Failed to load script", "Invalid call", "Invalid access"]
+  tests: ["game/tests/*"]
+  check_settings: ["factory.yaml", "game/tests/run_tests.gd", "gdlintrc", ".gdlintrc"]
   checks:
     - name: format
-      run: ["{python}", "-m", "gdtoolkit.formatter", "--check", "game"]
-      fix: "{python} -m gdtoolkit.formatter game"
+      run: ["python", "-m", "gdtoolkit.formatter", "--check", "game"]
+      fix: "python -m gdtoolkit.formatter game"
     - name: lint
-      run: ["{python}", "-m", "gdtoolkit.linter", "game"]
+      run: ["python", "-m", "gdtoolkit.linter", "game"]
     - name: test
       run: ["godot", "--headless", "--path", "game", "-s", "res://tests/run_tests.gd"]
     - name: smoke

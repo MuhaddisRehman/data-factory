@@ -11,18 +11,17 @@ import json
 import os
 import random
 import re
-import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .config import enabled_lanes, stack_profile
+from .checks import fix_commands, run_all, test_command
+from .config import enabled_lanes, project_contract
 from .model import (
     ACTIVE,
     Ticket,
@@ -269,8 +268,7 @@ class Dispatcher:
         self.root = Path(config["root"])
         self.worker = config.get("worker", "unknown")
         self.lanes = enabled_lanes(config)
-        self.tests_dir = stack_profile(config)["tests_dir"]
-        self.stack_protected = list(stack_profile(config)["protected"])
+        self.contract = project_contract(config)  # fails here, before any ticket, if it is wrong
         self.checked_commits: dict[str, str] = {}  # branch -> the exact commit whose checks passed
         self.runner = runner
         self._log = log
@@ -632,17 +630,14 @@ class Dispatcher:
         usage: Usage | None = None  # summed over attempts; an attempt without usage makes cost unknown
         gate_failures = 0
         max_attempts = int(self.config.get("max_attempts", 2))
-        gate_cmd = [sys.executable if part in ("python", "{python}") else part.replace("{base}", base_ref)
-                    for part in self.config.get("gate_command", [])]
         lane_cmd = [part.replace("{prompt}", LANE_INSTRUCTION) for part in lane["command"]]
-        fix_cmds = [[sys.executable if part == "{python}" else part for part in shlex.split(check["fix"])]
-                    for check in stack_profile(self.config)["checks"] if check.get("fix")]
+        fix_cmds = fix_commands(self.contract)
         timeout = int(lane.get("timeout_minutes", 30)) * 60
         no_push = no_push_environment(self._git_remotes())
 
         if is_ready_to_check:  # a person may have fixed the cause, so check again before paying an agent
             problem, last_failure = self._check_work(ticket, lane_name, label, branch, path, head, 0,
-                                                     fix_cmds, gate_cmd, base_ref)
+                                                     fix_cmds, base_ref)
             if not problem:
                 outcome = "passed"
         needs_agent = outcome != "passed" and problem != COMMIT_FAILED
@@ -659,8 +654,8 @@ class Dispatcher:
             before = self._snapshot(path)
             task = path / ".factory" / "task.md"
             task.parent.mkdir(exist_ok=True)
-            task.write_text(build_prompt(ticket, covered, last_failure, self.tests_dir, resumed_from, is_retry,
-                                         is_cut_off),
+            task.write_text(build_prompt(ticket, covered, last_failure, self.contract["tests"], resumed_from,
+                                         is_retry, is_cut_off, test_command(self.contract)),
                             encoding="utf-8")
             self._enter_phase(label, ticket, "coding", attempts)
             if lane.get("isolation") == "docker":
@@ -700,7 +695,7 @@ class Dispatcher:
                 self.log(label, f"{ticket.key} attempt {attempts}: no changes")
                 continue
             problem, last_failure = self._check_work(ticket, lane_name, label, branch, path, head, attempts,
-                                                     fix_cmds, gate_cmd, base_ref)
+                                                     fix_cmds, base_ref)
             if not problem:
                 outcome = "passed"
                 break
@@ -765,8 +760,7 @@ class Dispatcher:
         return old_base, True, not is_unfinished
 
     def _check_work(self, ticket: Ticket, lane_name: str, label: str, branch: str, path: Path, head: str,
-                    attempt: int, fix_cmds: list[list[str]], gate_cmd: list[str],
-                    base_ref: str) -> tuple[str, str]:
+                    attempt: int, fix_cmds: list[list[str]], base_ref: str) -> tuple[str, str]:
         """Formats, commits and runs the gates. Returns what went wrong and the output that says why, or
         two empty strings when everything passed. Costs no tokens."""
         for fix in fix_cmds:  # formatting is fixed here for 0 tokens instead of by a paid retry
@@ -781,16 +775,17 @@ class Dispatcher:
             return (COMMIT_FAILED if COMMIT_BLOCKED in refusal else HOOK_REFUSED,
                     f"git commit was refused:\n{refusal[-2000:]}")
         self._enter_phase(label, ticket, "gates", attempt)
-        # The gate runs from the agent's copy, so first make sure the agent left the gate and the
-        # settings its checks read alone. This runs the factory's own code, never the copy's.
+        # The checks read settings from the agent's copy, so first make sure the agent left them, and the
+        # tests it may not touch, alone. Reject such an edit, never quietly undo it: the agent is told
+        # what it did wrong, and a person reviewing sees it.
         changed = self._git(["diff", "--name-only", f"{base_ref}...HEAD"], path)[1].split("\n")
-        problems = protect_violations(ticket.kind, [name for name in changed if name.strip()], self.tests_dir,
-                                      self.stack_protected)
+        problems = protect_violations(ticket.kind, [name for name in changed if name.strip()],
+                                      self.contract["tests"], self.contract["check_settings"])
         if problems:
             self.log(label, f"{ticket.key} attempt {attempt}: gates failed: it edited protected files")
             return GATES_FAILED, "[protect] FAILED: undo these edits\n" + "\n".join(problems)
         commit = self._head(path)
-        code, out = self._run_gate_on(commit, path, gate_cmd)
+        code, out = self._run_checks_on(commit, path)
         if code == 0:
             self.checked_commits[branch] = commit
             self.log(label, f"{ticket.key} attempt {attempt}: gates passed")
@@ -799,10 +794,12 @@ class Dispatcher:
         self.log(label, f"{ticket.key} attempt {attempt}: gates failed" + (f": {why}" if why else ""))
         return GATES_FAILED, out[-2000:]
 
-    def _run_gate_on(self, commit: str, path: Path, gate_cmd: list[str]) -> tuple[int, str]:
-        """Runs the gate on a fresh copy of exactly `commit`, not on the agent's folder. Files the agent
-        left out of the commit (ignored, skip-worktree, written later by something it started) then
-        cannot change the result, and the commit that passed is the one that is approved."""
+    def _run_checks_on(self, commit: str, path: Path) -> tuple[int, str]:
+        """Runs the contract's checks on a fresh copy of exactly `commit`, not on the agent's folder.
+        Files the agent left out of the commit (ignored, skip-worktree, written later by something it
+        started) then cannot change the result, and the commit that passed is the one that is approved.
+        The checks are run from here, never by a script in the copy, which the agent could have
+        written."""
         check = path.with_name(path.name + CHECK_SUFFIX)
         if check.exists():
             self._git(["worktree", "remove", "--force", str(check)], self.root)
@@ -810,7 +807,8 @@ class Dispatcher:
         if code != 0:
             return code, f"Could not make a clean copy to check:\n{out[-1000:]}"
         try:
-            return self.runner(gate_cmd, check, 900)
+            is_passed, report = run_all(self.contract, check, self.runner)
+            return (0 if is_passed else 1), report + ("\nGATES PASSED" if is_passed else "\nGATES FAILED")
         finally:
             self._git(["worktree", "remove", "--force", str(check)], self.root)
 

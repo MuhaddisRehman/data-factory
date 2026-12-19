@@ -93,7 +93,6 @@ class TwoPeopleOneQueue(unittest.TestCase):
             "root": str(self.clone), "worker": worker, "queue": "yaml", "worktrees_dir": "../wt",
             "max_attempts": 2, "max_open_agent_prs": 0, "remote": "origin", "main_branch": "main",
             "push_before_approval": True,  # two people: each must see the other's branches
-            "gate_command": ["python", "tools/gate.py", "protect", "--base", "{base}"],
             "lanes": {lane: {"enabled": True, "takes": takes, "limit_patterns": ["usage limit"],
                              "command": [sys.executable, str(self.tmp / "fake_lane.py"), mode]}},
         }
@@ -150,7 +149,7 @@ class TwoPeopleOneQueue(unittest.TestCase):
         sneaky, _ = self.dispatcher("friend", "claude", "claude", ["easy"])
         self.assertEqual(sneaky.step("claude"), "needs_human")
         note = {t.key: t for t in queue.tickets()}["GAME-2"].note
-        self.assertIn("test tickets may only edit tests/", note)
+        self.assertIn("test tickets may only edit test files (tests/*)", note)
 
     def test_lane_that_edits_tests_is_stopped_by_the_gate(self):
         cheat, queue = self.dispatcher("muhaddis", "codex", "cheater", ["medium"])
@@ -204,10 +203,10 @@ class TwoPeopleOneQueue(unittest.TestCase):
         self.assertEqual(row["output_tokens"], 7)
         self.assertEqual((row["cost_usd"], row["cost_source"]), (0.25, "reported"))
 
-    def test_factory_runs_the_stack_fix_commands_before_committing(self):
+    def test_factory_runs_the_contract_fix_commands_before_committing(self):
         d, _ = self.dispatcher("muhaddis", "claude", "claude", ["medium"])
-        fix = "{python} -c \"open('app/fixed_by_factory.txt', 'w').write('x')\""
-        d.config["stack"] = {"checks": [{"name": "format", "run": ["true"], "fix": fix}]}
+        fix = "python -c \"open('app/fixed_by_factory.txt', 'w').write('x')\""
+        d.contract["checks"] = [{"name": "format", "run": ["python", "-c", "pass"], "fix": fix}]
         d.step("claude")
         show = subprocess.run(["git", "show", "--stat", "agent/claude/GAME-1-impl"], cwd=self.clone,
                               capture_output=True, text=True)

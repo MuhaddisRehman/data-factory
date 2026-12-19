@@ -43,22 +43,31 @@ class ProtectRules(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("app/a.py", problems[0])
 
-    def test_agents_may_not_edit_their_own_rules(self):
-        for path in ("tools/gate.py", ".github/workflows/gates.yml", "AGENTS.md", "factory.yaml", "pyproject.toml"):
+    def test_files_that_steer_agents_are_protected_in_any_project(self):
+        for path in (".github/workflows/gates.yml", "AGENTS.md", "CLAUDE.md", ".claude/settings.json",
+                     ".mcp.json", ".husky/pre-commit"):
             self.assertTrue(gate.protect_violations("impl", [path]), path)
 
-    def test_the_stacks_check_settings_are_protected_outside_the_tests_folder(self):
-        stack = ["conftest.py", "*/conftest.py", "pytest.ini", "ruff.toml"]
+    def test_this_repositorys_own_factory_is_in_its_check_settings(self):
+        from tools.factory.config import load_config, project_contract
+
+        contract = project_contract(load_config(ROOT))
+        for path in ("tools/gate.py", "factory.yaml", "pyproject.toml", "uv.lock"):
+            self.assertTrue(gate.protect_violations("impl", [path], contract["tests"],
+                                                    contract["check_settings"]), path)
+
+    def test_check_settings_are_protected_outside_the_test_files(self):
+        settings = ["conftest.py", "*/conftest.py", "pytest.ini", "ruff.toml"]
         for path in ("conftest.py", "app/conftest.py", "pytest.ini", "ruff.toml"):
-            self.assertTrue(gate.protect_violations("impl", [path], "tests/", stack), path)
+            self.assertTrue(gate.protect_violations("impl", [path], ["tests/*"], settings), path)
 
-    def test_a_tests_ticket_may_add_a_conftest_inside_the_tests_folder(self):
-        stack = ["conftest.py", "*/conftest.py"]
-        self.assertEqual(gate.protect_violations("tests", ["tests/conftest.py"], "tests/", stack), [])
-        self.assertTrue(gate.protect_violations("impl", ["tests/conftest.py"], "tests/", stack))
+    def test_a_tests_ticket_may_add_a_conftest_among_the_test_files(self):
+        settings = ["conftest.py", "*/conftest.py"]
+        self.assertEqual(gate.protect_violations("tests", ["tests/conftest.py"], ["tests/*"], settings), [])
+        self.assertTrue(gate.protect_violations("impl", ["tests/conftest.py"], ["tests/*"], settings))
 
-    def test_the_factorys_own_files_stay_protected_inside_any_folder_rule(self):
-        self.assertTrue(gate.protect_violations("tests", ["tools/gate.py"], "tools/", []))
+    def test_files_that_steer_agents_stay_protected_even_when_they_match_the_tests(self):
+        self.assertTrue(gate.protect_violations("tests", [".github/workflows/x.yml"], [".github/*"], []))
 
     def test_commit_kind_trailer_beats_branch_name(self):
         tests_branch = "agent/claude/GAME-2-tests"
@@ -67,9 +76,11 @@ class ProtectRules(unittest.TestCase):
         self.assertIsNone(gate.commit_kind("human fix", "feature/menu"))
 
     def test_short_output_keeps_failures(self):
+        from tools.factory.checks import shorten
+
         text = "\n".join([f"line {i}" for i in range(100)] + ["FAIL test_a.py::test_x: expected 1, got 2"])
-        self.assertIn("FAIL test_a.py", gate._short(text))
-        self.assertLess(len(gate._short(text).splitlines()), 40)
+        self.assertIn("FAIL test_a.py", shorten(text))
+        self.assertLess(len(shorten(text).splitlines()), 40)
 
 
 class Scheduling(unittest.TestCase):
@@ -121,7 +132,7 @@ class Scheduling(unittest.TestCase):
     def test_prompt_carries_rules_and_failure(self):
         t = Ticket(key="G-1", summary="armor", files=["a.py"], acceptance=["armor reduces damage"])
         prompt = build_prompt(t, last_failure="[test] FAILED")
-        for needle in ("AGENTS.md", "Do not edit anything in tests/", "armor reduces damage", "[test] FAILED"):
+        for needle in ("AGENTS.md", "Do not edit test files (matching tests/*)", "armor reduces damage", "[test] FAILED"):
             self.assertIn(needle, prompt)
 
     def test_prompt_tells_a_resuming_lane_to_continue_not_restart(self):
@@ -242,55 +253,104 @@ class JiraParsing(unittest.TestCase):
         self.assertEqual(ticket_from_issue(cleared, statuses).resume_branch, "")
 
 
-class StackProfile(unittest.TestCase):
-    """The factory is not tied to one stack: folders and checks come from factory.yaml."""
+class Contract(unittest.TestCase):
+    """The factory is not tied to one language: test files and checks come from the contract."""
 
-    def test_custom_tests_dir_drives_protect_rules(self):
-        problems = gate.protect_violations("impl", ["game/tests/test_a.gd", "tests/x.py"], "game/tests")
+    def test_test_patterns_drive_protect_rules(self):
+        problems = gate.protect_violations("impl", ["game/tests/test_a.gd", "tests/x.py"], ["game/tests/*"])
         self.assertEqual(len(problems), 1)
         self.assertIn("game/tests/test_a.gd", problems[0])
-        problems = gate.protect_violations("tests", ["game/tests/test_a.gd", "game/a.gd"], "game/tests/")
+        problems = gate.protect_violations("tests", ["game/tests/test_a.gd", "game/a.gd"], ["game/tests/*"])
         self.assertEqual([p.split(":")[0] for p in problems], ["game/a.gd"])
 
-    def test_custom_tests_dir_drives_prompt(self):
+    def test_an_impl_ticket_may_not_edit_a_test_file_found_by_its_name(self):
+        tests = ["*.test.ts", "*.spec.ts"]
+        problems = gate.protect_violations("impl", ["src/cart.ts", "src/cart.test.ts"], tests)
+        self.assertEqual([p.split(":")[0] for p in problems], ["src/cart.test.ts"])
+        self.assertEqual(gate.protect_violations("tests", ["src/cart.test.ts"], tests), [])
+
+    def test_test_patterns_drive_prompt(self):
         t = Ticket(key="G-2", summary="tests", kind="tests", files=["game/tests/test_a.gd"])
-        self.assertIn("Edit only files in game/tests/.", build_prompt(t, tests_dir="game/tests/"))
+        self.assertIn("Edit only test files (matching game/tests/*).", build_prompt(t, tests=["game/tests/*"]))
+        impl = Ticket(key="G-1", summary="impl", files=["game/a.gd"])
+        self.assertIn("Do not edit test files (matching game/tests/*).", build_prompt(impl, tests=["game/tests/*"]))
 
     def test_gate_failure_summary_names_checks_and_first_reason(self):
-        output = ("stack: python\n[lint] FAILED  (fix with: ruff)\nF821 Undefined name `x`\n"
+        output = ("[lint] FAILED  (fix with: ruff)\nF821 Undefined name `x`\n"
                   "[test] FAILED\n[smoke] ok  fine\nGATES FAILED")
         self.assertEqual(gate_failure_summary(output), "lint, test (F821 Undefined name `x`)")
         self.assertEqual(gate_failure_summary("[lint] ok\nGATES PASSED"), "")
 
-    def test_prompt_asks_for_the_test_gate_only(self):
-        prompt = build_prompt(Ticket(key="G-1", summary="s"))
-        self.assertIn("python tools/gate.py test", prompt)
-        self.assertNotIn("gate.py all", prompt)
-        impl = Ticket(key="G-1", summary="impl", files=["game/a.gd"])
-        self.assertIn("Do not edit anything in game/tests/.", build_prompt(impl, tests_dir="game/tests/"))
+    def test_prompt_names_the_projects_test_command_and_no_language(self):
+        prompt = build_prompt(Ticket(key="G-1", summary="s"), check_command="godot --headless -s run_tests.gd")
+        self.assertIn("run the project's tests: godot --headless -s run_tests.gd", prompt)
+        self.assertNotIn("python", prompt)
+        self.assertNotIn("gate.py", prompt)
+        self.assertIn("make sure the project's tests pass", build_prompt(Ticket(key="G-1", summary="s")))
 
-    def test_profile_defaults_and_trailing_slash(self):
-        from tools.factory.config import stack_profile
+    def test_the_test_command_is_the_check_named_test(self):
+        from tools.factory.checks import test_command
 
-        self.assertEqual(stack_profile({})["tests_dir"], "tests/")
-        self.assertEqual(stack_profile({"stack": {"tests_dir": "spec"}})["tests_dir"], "spec/")
+        contract = {"checks": [{"name": "lint", "run": ["eslint", "."]},
+                               {"name": "test", "run": ["npm", "test", "--", "--run"]}]}
+        self.assertEqual(test_command(contract), "npm test -- --run")
+        self.assertEqual(test_command({"checks": []}), "")
 
-    def test_personal_file_cannot_change_the_stack(self):
+    def test_contract_defaults(self):
+        from tools.factory.config import project_contract
+
+        contract = project_contract({})
+        self.assertEqual((contract["tests"], contract["check_settings"], contract["checks"]), (["tests/*"], [], []))
+        self.assertEqual(project_contract({"contract": {"tests": "spec/*"}})["tests"], ["spec/*"])
+
+    def test_the_retired_python_placeholder_is_refused_with_a_clear_message(self):
+        from tools.factory.config import ContractError, project_contract
+
+        for check in ({"name": "test", "run": ["{python}", "-m", "pytest"]},
+                      {"name": "format", "run": ["ruff"], "fix": "{python} -m ruff format"}):
+            with self.assertRaisesRegex(ContractError, "Write `python`"):
+                project_contract({"contract": {"checks": [check]}})
+
+    def test_an_old_stack_block_is_refused_with_a_clear_message(self):
+        from tools.factory.config import ContractError, project_contract
+
+        with self.assertRaisesRegex(ContractError, "Rename it to `contract:`"):
+            project_contract({"stack": {"tests_dir": "tests/"}})
+
+    def test_a_check_without_a_command_is_refused(self):
+        from tools.factory.config import ContractError, project_contract
+
+        with self.assertRaisesRegex(ContractError, "`name` and a `run`"):
+            project_contract({"contract": {"checks": [{"name": "test"}]}})
+
+    def test_personal_file_cannot_change_the_contract(self):
         from tools.factory.config import load_config
 
         root = Path(tempfile.mkdtemp())
-        (root / "factory.yaml").write_text("stack:\n  tests_dir: tests/\nworker: shared\n")
-        (root / "lanes.local.yaml").write_text("stack:\n  tests_dir: anything/\nworker: me\n")
+        (root / "factory.yaml").write_text("contract:\n  tests: [tests/*]\nworker: shared\n")
+        (root / "lanes.local.yaml").write_text("contract:\n  tests: [anything/*]\nworker: me\n")
         config = load_config(root)
-        self.assertEqual((config["stack"]["tests_dir"], config["worker"]), ("tests/", "me"))
+        self.assertEqual((config["contract"]["tests"], config["worker"]), (["tests/*"], "me"))
 
     def test_check_passes_and_fails_on_exit_code_and_markers(self):
-        ok = {"name": "ok", "run": ["{python}", "-c", "print('fine')"]}
-        failing = {"name": "bad", "run": ["{python}", "-c", "raise SystemExit(3)"]}
-        marked = {"name": "marked", "run": ["{python}", "-c", "print('SCRIPT ERROR: x')"]}
-        self.assertTrue(gate.run_check(ok, ("SCRIPT ERROR",)))
-        self.assertFalse(gate.run_check(failing, ()))
-        self.assertFalse(gate.run_check(marked, ("SCRIPT ERROR",)))
+        from tools.factory.checks import run_check
+
+        folder = Path(tempfile.mkdtemp())
+        ok = {"name": "ok", "run": [sys.executable, "-c", "print('fine')"]}
+        failing = {"name": "bad", "run": [sys.executable, "-c", "raise SystemExit(3)"]}
+        marked = {"name": "marked", "run": [sys.executable, "-c", "print('SCRIPT ERROR: x')"]}
+        self.assertEqual(run_check(ok, folder, ("SCRIPT ERROR",)), (True, "[ok] ok  fine"))
+        self.assertFalse(run_check(failing, folder)[0])
+        self.assertFalse(run_check(marked, folder, ("SCRIPT ERROR",))[0])
+
+    def test_every_check_runs_so_the_agent_hears_every_failure(self):
+        from tools.factory.checks import run_all
+
+        contract = {"checks": [{"name": "first", "run": [sys.executable, "-c", "raise SystemExit(1)"]},
+                               {"name": "second", "run": [sys.executable, "-c", "raise SystemExit(1)"]}]}
+        is_passed, report = run_all(contract, Path(tempfile.mkdtemp()))
+        self.assertFalse(is_passed)
+        self.assertEqual(gate_failure_summary(report).split(" (")[0], "first, second")
 
 
 if __name__ == "__main__":

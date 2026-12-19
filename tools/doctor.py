@@ -25,7 +25,7 @@ def check(label: str, ok: bool, fix: str = "") -> bool:
 def main() -> int:
     print("Factory doctor\n")
     sys.path.insert(0, str(ROOT))
-    from tools.factory.config import LOCAL_FILE, enabled_lanes, load_config, stack_profile
+    from tools.factory.config import LOCAL_FILE, enabled_lanes, load_config, project_contract
     from tools.factory.setup import ensure_local_settings
 
     if ensure_local_settings(ROOT):
@@ -43,16 +43,16 @@ def main() -> int:
     check("pre-commit hook installed", hook, "uv run pre-commit install   (runs gates on every commit)")
     check("GitHub CLI (gh) for PRs", bool(shutil.which("gh")), "Optional: https://cli.github.com, then: gh auth login")
 
-    profile = stack_profile(config)
-    print(f"\nStack: {profile['name']} (checks from factory.yaml)")
-    for gate_check in profile["checks"]:
-        run = [str(part) for part in gate_check["run"]]
-        if run[0] == "{python}" and len(run) > 2 and run[1] == "-m":
+    contract = project_contract(config)
+    print(f"\nContract: {contract['name'] or ROOT.name} (checks from factory.yaml)")
+    for gate_check in contract["checks"]:
+        run = [str(part) for part in gate_check["run"] if part != "-P"]
+        if run[0] == "python" and len(run) > 2 and run[1] == "-m":
             module = run[2]
             problems += not check(f"{gate_check['name']}: python -m {module}",
                                   importlib.util.find_spec(module.split(".")[0]) is not None,
                                   f"Install {module.split('.')[0]}: uv sync")
-        elif run[0] != "{python}":
+        elif run[0] != "python":
             problems += not check(f"{gate_check['name']}: {run[0]}", bool(shutil.which(run[0])),
                                   f"Install {run[0]} and put it on PATH")
 

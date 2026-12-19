@@ -14,15 +14,22 @@ BUILD_OUTPUT = ("node_modules", "target", "dist")
 SHARED_FILE = "factory.yaml"
 LOCAL_FILE = "lanes.local.yaml"
 
-# Used when factory.yaml has no `stack` block. The real profile lives in factory.yaml.
-DEFAULT_STACK: dict[str, Any] = {
-    "name": "python",
-    "source_dir": "app/",
-    "tests_dir": "tests/",
-    "error_markers": ["Traceback (most recent call last)"],
-    "checks": [],
-    "protected": [],  # files that change how the checks run, e.g. test and lint settings
+# The project's contract with Handoff: how to set it up, check it and try it, and which files are its
+# tests and its check settings. Used when factory.yaml has no `contract` block.
+DEFAULT_CONTRACT: dict[str, Any] = {
+    "name": "",
+    "setup": [],  # commands that install what the checks need
+    "checks": [],  # [{name, run: [program, args...], fix: "optional command", timeout: seconds}]
+    "try": [],  # a command that starts the project so a person can try it
+    "tests": ["tests/*"],  # patterns: only a tests ticket may edit these
+    "check_settings": [],  # patterns: files that change how the checks run; no agent may edit them
+    "error_markers": [],  # lines that mean a check failed even when it exits 0
 }
+RETIRED_PLACEHOLDER = "{python}"
+
+
+class ContractError(ValueError):
+    """factory.yaml describes the project's checks in a way Handoff cannot use."""
 
 
 def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -39,7 +46,8 @@ def load_config(root: Path = ROOT) -> dict[str, Any]:
     shared = yaml.safe_load((root / SHARED_FILE).read_text(encoding="utf-8")) or {}
     local_path = root / LOCAL_FILE
     local = (yaml.safe_load(local_path.read_text(encoding="utf-8")) or {}) if local_path.exists() else {}
-    # The stack profile defines how agents are graded, so a personal file may not change it.
+    # The contract defines how agents are graded, so a personal file may not change it.
+    local.pop("contract", None)
     local.pop("stack", None)
     config = _merge(shared, local)
     config["root"] = str(root)
@@ -116,12 +124,43 @@ def save_setting(root: Path, key: str, value: str) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def stack_profile(config: dict[str, Any]) -> dict[str, Any]:
-    """The project's stack: where code and tests live and which checks the gate runs."""
-    profile = _merge(DEFAULT_STACK, config.get("stack") or {})
-    for key in ("source_dir", "tests_dir"):
-        profile[key] = profile[key].rstrip("/") + "/"
-    return profile
+def _commands(contract: dict[str, Any]) -> list[str]:
+    """Every command text in the contract, for the checks that read them."""
+    texts = [str(part) for command in contract["setup"] for part in _as_list(command)]
+    texts += [str(part) for part in _as_list(contract["try"])]
+    for check in contract["checks"]:
+        texts += [str(part) for part in _as_list(check.get("run"))] + [str(check.get("fix") or "")]
+    return texts
+
+
+def _as_list(value: Any) -> list[Any]:
+    if value in (None, ""):
+        return []
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def project_contract(config: dict[str, Any]) -> dict[str, Any]:
+    """The project's contract from factory.yaml, checked so a mistake fails here with a clear message
+    instead of in the middle of a ticket."""
+    if config.get("stack"):
+        raise ContractError(
+            "factory.yaml has a `stack:` block, which Handoff no longer reads. Rename it to `contract:`,"
+            " replace `tests_dir: tests/` with `tests: [\"tests/*\"]`, rename `protected` to"
+            " `check_settings` and drop `source_dir`."
+        )
+    contract = _merge(DEFAULT_CONTRACT, config.get("contract") or {})
+    for key in ("tests", "check_settings", "error_markers"):
+        contract[key] = [str(item) for item in _as_list(contract[key])]
+    contract["setup"] = [_as_list(command) for command in _as_list(contract["setup"])]
+    for check in contract["checks"]:
+        if not check.get("name") or not _as_list(check.get("run")):
+            raise ContractError(f"Every check needs a `name` and a `run` command: {check}")
+    if any(RETIRED_PLACEHOLDER in text for text in _commands(contract)):
+        raise ContractError(
+            "A command in factory.yaml uses `{python}`, which Handoff no longer fills in. Write `python`:"
+            " the project's own Python, found on PATH, runs it."
+        )
+    return contract
 
 
 def enabled_lanes(config: dict[str, Any]) -> dict[str, dict[str, Any]]:

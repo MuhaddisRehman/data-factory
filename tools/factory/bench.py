@@ -17,7 +17,6 @@ this pipeline; dry-run rows are written to a separate file and marked `dry_run: 
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -29,7 +28,8 @@ from typing import Any
 
 import yaml
 
-from .config import BUILD_OUTPUT, ROOT, load_config, stack_profile
+from .checks import fix_commands
+from .config import BUILD_OUTPUT, ROOT, load_config, project_contract
 from .engine import Dispatcher, run_cmd
 from .queues import YamlQueue, now_iso
 from .usage import Usage, lane_usage
@@ -148,10 +148,8 @@ def run_single_agent(project: Path, tickets: list[dict[str, Any]], is_dry_run: b
         command = [part.replace("{prompt}", goal_prompt(tickets)) for part in lane["command"]]
         code, output = run_cmd(command, project, LANE_TIMEOUT_MINUTES * 60)
         usage = lane_usage(output, lane)
-    for fix in stack_profile(load_config(project))["checks"]:  # same free formatting as the factory
-        if fix.get("fix"):
-            run_cmd([sys.executable if part == "{python}" else part for part in shlex.split(fix["fix"])],
-                    project, 300)
+    for fix in fix_commands(project_contract(load_config(project))):  # same free formatting as the factory
+        run_cmd(fix, project, 300)
     _git(["add", "-A"], project)
     _git(["commit", "-q", "-m", "condition A: single agent"], project)
     gate_code, _ = run_cmd([sys.executable, "tools/gate.py", "all", "--base", "main"], project, 900)

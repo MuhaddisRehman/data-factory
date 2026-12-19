@@ -193,10 +193,11 @@ argument lists, never run through a shell or `eval`.
 
 **Protection without knowing the stack** (all in Handoff's own code, 0 tokens):
 - The check runs on a clean copy of the exact commit (done in A1, `_run_gate_on`).
-- Before `check`, Handoff puts every file that matches the confirmed **tests** and **check
-  settings** patterns back to its version from before the AI worked. An implementation ticket that
-  weakened a test or a config file has no effect on the result, whatever the language. A tests
-  ticket keeps its own test changes.
+- Before `check`, Handoff **rejects** any change to a file that matches the confirmed **check
+  settings** patterns, and any change by an implementation ticket to a file that matches the
+  **tests** patterns, whatever the language. It rejects rather than restores: the AI is told what it
+  did wrong and must undo it, and a restored edit would be hidden from both the AI and the reviewer.
+  A tests ticket keeps its own test changes. (Done in P3: `tools/factory/checks.py`.)
 - Changed files outside the ticket's list are highlighted at approval, not silently accepted.
 - The prompt names no language. It says: read the project's own `AGENTS.md`, `CLAUDE.md` or
   README, and "the check is: <command>".
