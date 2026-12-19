@@ -175,9 +175,12 @@ Run each command as `uv run data-factory ...`, or activate `.venv` first.
 
 ## Configuration
 
-- `factory.yaml` holds the shared settings: the **stack profile** (where code and tests live, and
-  which checks the gate runs), the lanes and their commands, attempts and timeouts. Swap the
-  `stack` block to use the factory on another kind of project; `docs/stacks/godot.yaml` is an example.
+- `factory.yaml` holds the shared settings: the project's **contract** (its checks as plain commands,
+  which files are tests, and which files are check settings no agent may edit), the lanes and their
+  commands, attempts and timeouts. The factory runs the checks itself, in its own process, on a clean
+  copy of the agent's exact commit, so nothing the agent writes can change how it is judged. Swap the
+  `contract` block to use the factory on another kind of project; `docs/stacks/godot.yaml` is an
+  example.
 - `lanes.local.yaml` holds personal overrides: which lanes you enable, your worker name.
 - Lane keys: `usage_format` (`claude-json` or `codex-jsonl`) makes runs log tokens and cost.
   `prices` (USD per million tokens) estimates the cost when a CLI reports none, as Codex does;
