@@ -1,0 +1,3 @@
+# Tauri needs Rust 1.92 or newer; this picks it up for every command run in desktop/.
+[tools]
+rust = "1.100.1"
