@@ -21,7 +21,24 @@
     <span class="brand-name">Handoff</span>
   </button>
   <span class="crumb app-only" aria-hidden="true">/</span>
-  <span class="project-name app-only" id="project-name">…</span>
+  <button type="button" class="project-context app-only" id="project-context" aria-haspopup="dialog">
+    <span id="project-mode">…</span>
+    <span class="project-name" id="project-name">…</span>
+    <span class="project-name" id="checkout"></span>
+    <span aria-hidden="true">▾</span>
+  </button>
+  <dialog id="project-details" aria-labelledby="project-heading">
+    <form method="dialog"><button class="button">Close</button></form>
+    <h2 id="project-heading">Current project</h2>
+    <p id="project-path"></p>
+    <p id="project-branch"></p>
+    <details>
+      <summary>Switch project</summary>
+      <p>In a terminal in the data-factory folder, run this command with the full path to a trusted folder containing factory.yaml.</p>
+      <code>uv run data-factory app --port 0 --project "/path/to/project"</code>
+      <p>The new project opens in a separate Live session. This session keeps running.</p>
+    </details>
+  </dialog>
 
   <nav class="view-switch app-only" role="tablist" aria-label="Views">
     <button type="button" role="tab" class="view-tab" data-view="control" aria-selected="true" aria-controls="view-control">Control room</button>

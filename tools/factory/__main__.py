@@ -136,7 +136,7 @@ def cmd_demo_app(target: Path | None, port: int, should_open_browser: bool) -> N
 
     project = run_demo(target, should_run_part_two=False)
     print("\nPart 1 is done. In the app: Tickets > New ticket, describe it, Draft it, Create, then Start.\n")
-    serve(Controller(demo_config(project), rng=random.Random(ROUTING_SEED)), port, should_open_browser)
+    serve(Controller(demo_config(project), rng=random.Random(ROUTING_SEED), is_demo=True), port, should_open_browser)
 
 
 def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str],
@@ -159,7 +159,7 @@ def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]
             os.environ["DF_SIM_THINKING_SECONDS"] = str(pace)
         parent = Path(tempfile.mkdtemp(prefix="workshop-demo-"))
         config = demo_config(make_workspace(parent))
-        controller = Controller(config, rng=random.Random(ROUTING_SEED))
+        controller = Controller(config, rng=random.Random(ROUTING_SEED), is_demo=True)
     else:
         controller = Controller(load_config(project.resolve()) if project else load_config())
     if sessions:  # try several sessions per lane without editing lanes.local.yaml
@@ -182,6 +182,7 @@ def main() -> None:
     demo.add_argument("--dir", type=Path, default=None, help="empty folder to build the demo in")
     demo.add_argument("--app", action="store_true", help="open the app over the demo")
     app = sub.add_parser("app", help="the app in your browser (local only)")
+    app.add_argument("--project", type=Path, help="project folder containing factory.yaml")
     for command in (demo, app):
         command.add_argument("--port", type=int, default=APP_PORT)
         command.add_argument("--no-browser", action="store_true", help="print the address only")
@@ -232,10 +233,13 @@ def main() -> None:
         else:
             cmd_demo(args.dir)
         return
-    config = load_config()
     if args.command == "app":
+        if args.project and not (args.project / "factory.yaml").is_file():
+            parser.error("Choose a project folder containing factory.yaml")
+        config = load_config(args.project.resolve()) if args.project else load_config()
         cmd_app(config, args.port, not args.no_browser)
         return
+    config = load_config()
     if args.command == "run":
         only = [n.strip() for n in args.lanes.split(",") if n.strip()]
         Dispatcher(config, make_queue(config)).run(once=args.once, only=only or None)

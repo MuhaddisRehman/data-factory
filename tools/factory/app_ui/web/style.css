@@ -264,6 +264,34 @@ kbd {
 }
 
 .crumb { color: var(--faint); font-size: 16px; font-weight: 300; }
+.project-context {
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  min-width: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+#project-mode { font-weight: 600; color: var(--info); }
+#checkout { color: var(--muted); }
+#project-details {
+  width: min(440px, 90vw);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+#project-details::backdrop { background: rgb(0 0 0 / 40%); }
+#project-details form { float: right; }
+#project-details summary { cursor: pointer; color: var(--info); }
+#project-details p { margin: 14px 0; }
+#project-path { font-family: var(--font-mono); }
 .project-name {
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -1448,6 +1476,14 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
   .how-steps { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 1100px) {
+  #checkout, .crumb { display: none; }
+  .project-context { min-width: max-content; }
+  #project-name { max-width: 10vw; }
+}
+@media (max-width: 950px) {
+  .topbar { height: auto; flex-wrap: wrap; padding-block: 6px; }
+}
 @media (max-width: 800px) {
   .topbar { gap: 6px; padding: 0 10px; }
   .crumb, .project-name { display: none; }

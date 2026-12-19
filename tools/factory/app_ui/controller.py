@@ -63,11 +63,12 @@ CLOSE_WAIT_SECONDS = 15.0  # for saving the work of agents that are ended when H
 
 
 class Controller:
-    def __init__(self, config: dict[str, Any], rng: random.Random | None = None) -> None:
+    def __init__(self, config: dict[str, Any], rng: random.Random | None = None, *, is_demo: bool = False) -> None:
         self.config = config
         self.root = Path(config["root"])
         self.queue = make_queue(config)
         self.rng = rng
+        self.is_demo = is_demo
         self.log_lines: collections.deque[str] = collections.deque(maxlen=LOG_LINES_KEPT)
         self.log_count = 0  # lines ever logged, so the event stream knows which ones are new
         self.dispatcher: Dispatcher | None = None
@@ -414,12 +415,25 @@ class Controller:
             "runs": list(reversed(runs[-RECENT_RUNS_SHOWN:])),
         }
 
+    def checkout_label(self) -> str:
+        status, branch = run_cmd(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], self.root)
+        if status == 0:
+            return branch.strip()
+        if status == 1:
+            status, revision = run_cmd(["git", "rev-parse", "--short", "HEAD"], self.root)
+            if status == 0:
+                return f"Detached at {revision.strip()}"
+        return "Branch unavailable"
+
     def state(self) -> dict[str, Any]:
         return {
             "is_running": self.is_running,
             "is_stopping": self.is_stopping,
             "started_at": self.started_at if self.is_running else 0,
             "project": self.root.name,
+            "project_path": str(self.root.resolve()),
+            "checkout": self.checkout_label(),
+            "is_demo": self.is_demo,
             "lanes": self.lanes_view(),
             "board": self.board(),
             "log": list(self.log_lines),
