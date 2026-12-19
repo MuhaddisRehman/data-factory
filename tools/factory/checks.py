@@ -8,6 +8,7 @@ Output is kept short on purpose: failing lines plus a short tail, never a full l
 """
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import shutil
@@ -50,48 +51,104 @@ def shorten(text: str, markers: tuple[str, ...] = (), tail: int = TAIL_LINES) ->
     return "\n".join(flagged + ["..."] + end if flagged else end)
 
 
+_PYTHON_FLAGS = frozenset("bBdEhiIOPqRsSuvVx")
+_PYTHON_VALUED = frozenset("cmWX")
+_REPORT_OPTIONS = ("--junitxml", "--junit-xml")
+
+
+def _pytest_arguments(command: list[str]) -> list[str] | None:
+    """Return pytest's own arguments for direct pytest commands, otherwise None."""
+    program = Path(command[0]).name.lower().removesuffix(".exe")
+    if program in ("pytest", "py.test"):
+        return command[1:]
+    if not re.fullmatch(r"python[0-9.]*", program):
+        return None
+    index = 1
+    while index < len(command):
+        arg = command[index]
+        index += 1
+        option, equals, _ = arg.partition("=")
+        if option == "--check-hash-based-pycs":
+            if not equals:
+                index += 1
+            continue
+        if arg == "-" or not arg.startswith("-") or arg.startswith("--"):
+            return None  # Script, stdin, "--" or unsupported long option: later args are not ours.
+        for position, flag in enumerate(arg[1:], 2):
+            if flag in _PYTHON_VALUED:
+                value = arg[position:]
+                if not value:
+                    if index == len(command):
+                        return None
+                    value, index = command[index], index + 1
+                if flag in "cm":
+                    return command[index:] if (flag, value) == ("m", "pytest") else None
+                break  # -W / -X consumed their value.
+            if flag not in _PYTHON_FLAGS:
+                return None
+    return None
+
+
+def _with_private_report(command: list[str], arguments: list[str], report: Path) -> tuple[list[str], str | None]:
+    """Swap pytest report options (before "--") for a private one; return the last explicit destination."""
+    index = len(command) - len(arguments)
+    kept, destination = command[:index], None
+    while index < len(command) and command[index] != "--":
+        option, equals, value = command[index].partition("=")
+        if option in _REPORT_OPTIONS:
+            if not equals:
+                index += 1
+                value = command[index] if index < len(command) else ""
+                if value.startswith("-"):
+                    value = ""
+            if not value:
+                raise ValueError("Missing pytest report path.")
+            destination = value
+        else:
+            kept.append(command[index])
+        index += 1
+    return [*kept, f"--junitxml={report}", *command[index:]], destination
+
+
+def _report_problem(report: Path) -> str | None:
+    """Describe why a fresh pytest JUnit report does not prove a passing run."""
+    try:
+        root = ET.fromstring(report.read_bytes())
+    except (OSError, ET.ParseError, LookupError, ValueError):
+        root = None
+    if root is None or root.tag not in ("testsuites", "testsuite"):
+        return "Missing or invalid pytest results."
+    cases = list(root.iter("testcase"))
+    if any(case.find("failure") is not None or case.find("error") is not None for case in cases):
+        return "Pytest reported failed tests."
+    if all(case.find("skipped") is not None for case in cases):
+        return "No tests ran (empty or all skipped)."
+    return None
+
+
 def _run_required(command: list[str], folder: Path, timeout: int, runner: Runner) -> tuple[int, str]:
     """Use pytest's structured results. Other commands own their exit-status semantics."""
-    program = Path(command[0]).name.lower().removesuffix(".exe")
-    args = command[1:]
-    if re.fullmatch(r"python[0-9.]*", program):
-        while args and args[0] in ("-P", "-B", "-I", "-u"):
-            args = args[1:]
-        if args[:2] == ["-m", "pytest"]:
-            program = "pytest"
-    if program not in ("pytest", "py.test"):
+    arguments = _pytest_arguments(command)
+    if arguments is None:
         return runner(command, folder, timeout)
-
     with tempfile.TemporaryDirectory() as directory:
-        # Let pytest write the requested artifact itself. Never reuse an unchanged report.
-        report = None
-        for index, arg in enumerate(command):
-            if arg == "--":
-                break
-            option, separator, value = arg.partition("=")
-            if option in ("--junitxml", "--junit-xml"):
-                if not separator:
-                    value = next(iter(command[index + 1:]), "")
-                if not value or value.startswith("-"):
-                    return 1, "Missing pytest report path."
-                report = folder / Path(value).expanduser()
-        if report is None:
-            report = Path(directory) / "results.xml"
-            command = [*command, f"--junitxml={report}"]
-        previous = report.read_bytes() if report.is_file() else None
+        report = Path(directory) / "results.xml"  # Fresh per invocation: never stale.
+        try:
+            command, destination = _with_private_report(command, arguments, report)
+        except ValueError as error:
+            return 1, str(error)
         code, output = runner(command, folder, timeout)
+        if destination and report.is_file():
+            target = folder / Path(os.path.expandvars(destination)).expanduser()
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(report, target)
+            except OSError as error:
+                return code or 1, f"{output}\nCould not write pytest report: {error}"
         if code:
             return code, output
-        try:
-            current = report.read_bytes()
-            if current == previous:
-                return 1, output + "\nPytest report unchanged."
-            cases = ET.fromstring(current).iter("testcase")
-            if any(case.find("skipped") is None for case in cases):
-                return code, output
-        except (OSError, ET.ParseError):
-            return 1, output + "\nMissing or invalid pytest results."
-        return 1, output + "\nNo tests ran (empty or all skipped)."
+        problem = _report_problem(report)
+        return (1, f"{output}\n{problem}") if problem else (code, output)
 
 
 def run_check(check: dict[str, Any], folder: Path, markers: tuple[str, ...] = (),
