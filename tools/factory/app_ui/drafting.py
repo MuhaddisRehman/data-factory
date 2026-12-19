@@ -63,14 +63,14 @@ def template_named(name: str) -> dict[str, Any]:
     raise ValueError(f"No template named {name}")
 
 
-def draft_prompt(template: dict[str, Any], idea: str, source_dir: str, tests_dir: str) -> str:
+def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
     """The task the drafting AI gets, written to .factory/task.md in its throwaway copy."""
     example = {
         "summary": "Count missing values per column",
         "difficulty": template["difficulty"],
-        "files": [f"{source_dir}profiling.py"],
+        "files": ["app/profiling.py"],
         "acceptance": ["count_missing(frame) returns {column name: number of missing values}"],
-        "test_files": [f"{tests_dir}test_profiling.py"],
+        "test_files": ["tests/test_profiling.py"],
     }
     return "\n".join(
         [
@@ -80,7 +80,7 @@ def draft_prompt(template: dict[str, Any], idea: str, source_dir: str, tests_dir
             "",
             "> " + "\n> ".join(idea.strip().splitlines()),
             "",
-            f"Application code is in `{source_dir}`; tests go in `{tests_dir}`.",
+            f"Test files are the ones matching: {', '.join(tests)}.",
             "Read AGENTS.md and the code the request is about, so the ticket names real files and",
             "functions. Do not change any code.",
             "",
@@ -95,7 +95,7 @@ def draft_prompt(template: dict[str, Any], idea: str, source_dir: str, tests_dir
             "- difficulty: easy | medium | hard",
             "- files: repo-relative paths the change will touch",
             "- acceptance: short lines, each one checkable by a test",
-            f"- test_files: files a tests ticket should create in `{tests_dir}` (empty if none)",
+            "- test_files: test files a tests ticket should create (empty if none)",
             "",
             "Example:",
             "",

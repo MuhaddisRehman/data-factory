@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..config import enabled_lanes, load_config, save_lane_enabled, stack_profile
+from ..config import enabled_lanes, load_config, project_contract, save_lane_enabled
 from ..engine import (
     CUT_SHORT,
     Dispatcher,
@@ -532,10 +532,7 @@ class Controller:
                 raise RuntimeError(f"Could not make a copy of {main}: {out.strip()[-300:]}")
             task_dir = folder / ".factory"
             task_dir.mkdir(exist_ok=True)
-            profile = stack_profile(self.config)
-            prompt = draft_prompt(
-                template, idea, profile.get("source_dir", ""), profile["tests_dir"]
-            )
+            prompt = draft_prompt(template, idea, project_contract(self.config)["tests"])
             (task_dir / "task.md").write_text(prompt, encoding="utf-8")
             command = [part.replace("{prompt}", DRAFT_INSTRUCTION) for part in lane["command"]]
             if lane.get("isolation") == "docker":

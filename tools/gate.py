@@ -1,71 +1,34 @@
 #!/usr/bin/env python3
-"""Deterministic gates. The same command runs on every machine, in pre-commit and in CI.
+"""This repository's own gate command, for people, pre-commit and CI. The factory does not run it.
 
-    python tools/gate.py all                  # every check in the stack profile, then protect
+    python tools/gate.py all                  # every check in the contract, then protect
     python tools/gate.py test                 # one check by name (names come from factory.yaml)
     python tools/gate.py protect --base origin/main   # agent-branch file rules
 
-The checks are not hard-coded: they come from the `stack` block in factory.yaml, so the same
-gate serves a Python project, a Godot game (docs/stacks/godot.yaml) or anything with a CLI.
-`{python}` in a check's command is replaced with the interpreter running this script.
-Output is kept short on purpose: failing lines plus a short tail, never a full log.
+A thin wrapper: the checks come from the `contract` block in factory.yaml and run through
+tools/factory/checks.py, the same code the factory runs in its own process on an agent's work.
 """
 from __future__ import annotations
 
 import argparse
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tools.factory.config import load_config, stack_profile  # noqa: E402
+from tools.factory.checks import run_check, run_command  # noqa: E402
+from tools.factory.config import load_config, project_contract  # noqa: E402
 from tools.factory.model import PROTECTED, protect_violations  # noqa: E402,F401
 
 AGENT_BRANCH = re.compile(r"^agent/(?P<lane>[\w.-]+)/(?P<key>[\w.-]+?)-(?P<kind>impl|tests)$")
 KIND_TRAILER = re.compile(r"^Agent-Kind:\s*(impl|tests)\s*$", re.MULTILINE)
-FAIL_PREFIXES = ("FAIL", "ERROR", "E   ")
 
 
-def _short(text: str, markers: tuple[str, ...] = (), tail: int = 25) -> str:
-    lines = text.splitlines()
-    end = lines[-tail:]
-    flagged = [line for line in lines[:-tail]
-               if any(m in line for m in markers) or line.startswith(FAIL_PREFIXES)]
-    return "\n".join(flagged + ["..."] + end if flagged else end)
-
-
-def _run(cmd: list[str], timeout: int = 300, cwd: Path = ROOT) -> tuple[int, str]:
-    try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                              encoding="utf-8", errors="replace")
-    except FileNotFoundError:
-        return 127, f"command not found: {cmd[0]}"
-    except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s: {' '.join(cmd)}"
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
-
-
-def expand(command: list[str]) -> list[str]:
-    return [str(part).replace("{python}", sys.executable) for part in command]
-
-
-def run_check(check: dict[str, Any], markers: tuple[str, ...]) -> bool:
-    """A check passes when its command exits 0 and prints none of the stack's error markers."""
-    name = check["name"]
-    code, out = _run(expand(check["run"]), timeout=int(check.get("timeout", 300)))
-    broken = [m for m in markers if m in out]
-    if code == 0 and not broken:
-        last = next((line for line in reversed(out.splitlines()) if line.strip()), "")
-        print(f"[{name}] ok  {last[:100]}")
-        return True
-    hint = f"  (fix with: {check['fix']})" if check.get("fix") else ""
-    print(f"[{name}] FAILED{hint}\n{_short(out, markers)}")
-    return False
+def _run(command: list[str]) -> tuple[int, str]:
+    return run_command(command, ROOT)
 
 
 def current_branch() -> str:
@@ -88,7 +51,7 @@ def commit_kind(message: str, branch: str) -> str | None:
     return match.group(1) if match else branch_kind(branch)
 
 
-def gate_protect(base: str, tests_dir: str, stack_protected: list[str]) -> bool:
+def gate_protect(base: str, tests: list[str], check_settings: list[str]) -> bool:
     """Checks every commit since `base` against the rules for its own kind, so a combined
     impl+tests branch passes while a tests commit that edits app code still fails."""
     branch = current_branch()
@@ -105,7 +68,7 @@ def gate_protect(base: str, tests_dir: str, stack_protected: list[str]) -> bool:
         sha, _, message = entry.partition("\x00")
         _, files = _run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", sha])
         changed = [line.strip() for line in files.splitlines() if line.strip()]
-        for problem in protect_violations(commit_kind(message, branch), changed, tests_dir, stack_protected):
+        for problem in protect_violations(commit_kind(message, branch), changed, tests, check_settings):
             problems.append(f"{sha[:8]} {problem}")
     if problems:
         print(f"[protect] FAILED on {branch}\n" + "\n".join(problems))
@@ -114,20 +77,34 @@ def gate_protect(base: str, tests_dir: str, stack_protected: list[str]) -> bool:
     return True
 
 
+def use_this_python() -> None:
+    """Checks run `python` from PATH. Put this interpreter's folder first, so `python tools/gate.py` run
+    from a virtual environment that is not activated still checks with that environment's tools."""
+    folder = str(Path(sys.executable).parent)
+    os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+
+
 def main(argv: list[str] | None = None) -> int:
-    profile = stack_profile(load_config(ROOT))
-    checks = {check["name"]: check for check in profile["checks"]}
-    markers = tuple(profile.get("error_markers") or ())
+    contract = project_contract(load_config(ROOT))
+    checks = {check["name"]: check for check in contract["checks"]}
+    markers = tuple(contract["error_markers"])
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("gate", choices=[*checks, "protect", "all"], nargs="?", default="all")
     parser.add_argument("--base", default="origin/main", help="branch to diff against for protect")
     args = parser.parse_args(argv)
 
+    use_this_python()
     selected = [*checks, "protect"] if args.gate == "all" else [args.gate]
-    print(f"stack: {profile['name']}")
-    results = [gate_protect(args.base, profile["tests_dir"], profile["protected"]) if name == "protect"
-               else run_check(checks[name], markers) for name in selected]
+    print(f"contract: {contract['name'] or ROOT.name}")
+    results = []
+    for name in selected:
+        if name == "protect":
+            results.append(gate_protect(args.base, contract["tests"], contract["check_settings"]))
+            continue
+        is_passed, report = run_check(checks[name], ROOT, markers)
+        print(report)
+        results.append(is_passed)
     if all(results):
         print("GATES PASSED")
         return 0

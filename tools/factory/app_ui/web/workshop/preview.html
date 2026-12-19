@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workshop · visual preview</title>
+<link rel="stylesheet" href="workshop.css">
+</head>
+<body>
+<!-- Visual MVP: scripted fake events, no backend. The live page will bind the same scene to /api/state. -->
+<div class="viewport" id="viewport">
+  <div class="stage" id="stage">
+
+    <header class="bar">
+      <div class="brand">
+        <span class="brand-mark" id="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Workshop</span>
+        <span class="brand-project">data-factory</span>
+        <span class="preview-tag">visual preview · fake events</span>
+      </div>
+      <div class="bar-actions">
+        <button type="button" class="lever" id="lever" data-open="false" aria-pressed="false">
+          <span class="lever-track"><span class="lever-knob"></span></span>
+          <span class="lever-label" id="lever-label">Open shop</span>
+        </button>
+        <button type="button" class="chip-button" id="new-note">✎ New sticky note</button>
+        <button type="button" class="chip-button" id="notebook">📓 Notebook</button>
+        <button type="button" class="chip-button" id="sheet-open">🎨 Character sheet</button>
+        <a class="chip-button ghost" href="../">↩ Handoff</a>
+      </div>
+    </header>
+
+    <main class="room" id="room" data-lights="off" aria-label="The workshop">
+      <!-- wall -->
+      <div class="wall"></div>
+      <div class="wainscot"></div>
+      <div class="floor"></div>
+
+      <div class="window" aria-hidden="true">
+        <div class="sky"><span class="sun"></span><span class="moon"></span>
+          <span class="star s1"></span><span class="star s2"></span><span class="star s3"></span>
+          <span class="cloud c1"></span><span class="cloud c2"></span></div>
+        <div class="window-frame"></div>
+      </div>
+      <div class="wall-clock" aria-hidden="true"><span class="hand hour"></span><span class="hand minute"></span></div>
+
+      <div class="door" aria-hidden="true">
+        <div class="door-window"></div>
+        <div class="door-knob"></div>
+        <div class="door-sign" id="door-sign"><span class="sign-string"></span><span class="sign-face" id="sign-face">CLOSED</span></div>
+      </div>
+
+      <section class="done-shelf" aria-label="Done">
+        <div class="shelf-plank"></div>
+        <div class="trophies" id="slot-done"></div>
+        <span class="shelf-label">🏆 Done</span>
+      </section>
+
+      <!-- ticket board -->
+      <section class="board" aria-label="Ticket board">
+        <div class="board-banner">To do</div>
+        <div class="board-count" id="board-count">0</div>
+      </section>
+
+      <!-- outbox -->
+      <section class="outbox" aria-label="Outbox">
+        <div class="cubby" id="cubby-review"><span class="cubby-label">📬 Ready for review</span><div class="cubby-stack" id="slot-review"></div></div>
+        <div class="cubby" id="cubby-built"><span class="cubby-label">🧺 Built · tests next</span><div class="cubby-stack" id="slot-built"></div></div>
+        <div class="cubby needs" id="cubby-needs"><span class="cubby-label">Needs you</span><div class="bell" id="bell" aria-hidden="true"></div><div class="cubby-stack" id="slot-needs"></div></div>
+      </section>
+
+      <!-- nap corner -->
+      <div class="rug" aria-hidden="true"></div>
+      <div class="beanbag" id="beanbag" aria-hidden="true"></div>
+      <div class="nap-sign" id="nap-sign" hidden>
+        <svg viewBox="0 0 40 40" class="ring"><circle cx="20" cy="20" r="16" class="ring-bg"/><circle cx="20" cy="20" r="16" class="ring-fg" id="ring-fg"/></svg>
+        <span id="nap-text">back in 0:30</span>
+      </div>
+      <div class="plant" aria-hidden="true"></div>
+
+      <!-- desks, agents, notes and lamps are added by preview.js -->
+      <div class="layer" id="layer"></div>
+
+      <div class="darkness" aria-hidden="true"></div>
+      <div class="glows" id="glows" aria-hidden="true"></div>
+    </main>
+
+    <footer class="storybook" aria-label="What just happened">
+      <span class="storybook-title">Storybook</span>
+      <ol class="feed" id="feed" aria-live="polite"></ol>
+    </footer>
+  </div>
+</div>
+
+<div class="modal" id="sheet" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h2>Character sheet</h2><button type="button" class="chip-button" id="sheet-close">Close</button></div>
+    <div class="sheet-grid" id="sheet-grid"></div>
+  </div>
+</div>
+
+<script src="sprites.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

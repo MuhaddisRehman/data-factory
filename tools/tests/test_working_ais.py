@@ -58,7 +58,7 @@ class WorkingAis(SavingWorkCase):
     def settings(self, **lanes: dict) -> dict:
         return {
             "root": str(self.project), "worker": "me", "queue": "yaml", "worktrees_dir": "../worktrees",
-            "max_attempts": 2, "poll_seconds": 1, "stack": {"checks": []}, "gate_command": ["python", "-c", "pass"],
+            "max_attempts": 2, "poll_seconds": 1, "contract": {"checks": []},
             "lanes": lanes,
         }
 

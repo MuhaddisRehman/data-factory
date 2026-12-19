@@ -1,31 +1,34 @@
 # Shared factory settings. Committed to git, and protected: agent branches may not edit it.
 # Each person keeps personal settings in lanes.local.yaml (gitignored), created by: python tools/doctor.py
-# lanes.local.yaml overrides this file key by key, except `stack`, which only this file sets.
+# lanes.local.yaml overrides this file key by key, except `contract`, which only this file sets.
 
-# The stack profile: where code and tests live, and the checks `python tools/gate.py all` runs, in order.
-# Swap this block to point the factory at another stack (docs/stacks/godot.yaml is a Godot example).
-# `{python}` is replaced with the interpreter running the gate. `-P` keeps the project folder off the
-# import path, so a file such as pytest.py in the project cannot stand in for the real tool.
-stack:
-  name: python
-  source_dir: app/
-  tests_dir: tests/
+# The project's contract: how Handoff checks it and which files are tests or check settings. Handoff
+# runs these commands itself, in its own process, on a clean copy of the agent's exact commit.
+# Commands are argument lists, no shell. `python` is the project's own Python, found on PATH.
+# `-P` keeps the project folder off the import path, so a file such as pytest.py in the project cannot
+# stand in for the real tool. docs/stacks/godot.yaml shows the same contract for a Godot game.
+contract:
+  name: data-factory
   error_markers: ["Traceback (most recent call last)"]
-  # Files that change how the checks run. No agent may edit them, except inside tests_dir, where the
-  # tests rules decide (a tests ticket may add tests/conftest.py).
-  protected: ["conftest.py", "*/conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "ruff.toml",
-              ".ruff.toml", "sitecustomize.py", "usercustomize.py", "*.pth", ".coveragerc"]
+  # Only a tests ticket may edit these.
+  tests: ["tests/*"]
+  # Files that change how the checks run. No agent may edit them, except test files, where the tests
+  # rules decide (a tests ticket may add tests/conftest.py). The first five are this repository's own
+  # factory and its settings.
+  check_settings: ["tools/*", "factory.yaml", "pyproject.toml", "uv.lock", ".pre-commit-config.yaml",
+                   "conftest.py", "*/conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "ruff.toml",
+                   ".ruff.toml", "sitecustomize.py", "usercustomize.py", "*.pth", ".coveragerc"]
   checks:
     - name: lint
-      run: ["{python}", "-P", "-m", "ruff", "check", "app", "tests"]
-      fix: "{python} -P -m ruff check --fix app tests"
+      run: ["python", "-P", "-m", "ruff", "check", "app", "tests"]
+      fix: "python -P -m ruff check --fix app tests"
     - name: format
-      run: ["{python}", "-P", "-m", "ruff", "format", "--check", "app", "tests"]
-      fix: "{python} -P -m ruff format app tests"
+      run: ["python", "-P", "-m", "ruff", "format", "--check", "app", "tests"]
+      fix: "python -P -m ruff format app tests"
     - name: test
-      run: ["{python}", "-P", "-m", "pytest", "-q", "tests"]
+      run: ["python", "-P", "-m", "pytest", "-q", "tests"]
     - name: smoke
-      run: ["{python}", "-m", "app.smoke"]
+      run: ["python", "-m", "app.smoke"]
 
 # Who this machine is. Shown on claimed tickets so everyone sees who is working on what.
 worker: "set-me"
@@ -59,9 +62,6 @@ poll_seconds: 60
 # by Thompson sampling so lanes with few runs still get tried (tools/factory/routing.py).
 # "first-free": whichever lane asks first. `takes` and a ticket's own `lane:` always win.
 routing: learned
-
-# {base} = the branch the ticket started from (main, or the impl branch for a tests ticket).
-gate_command: ["{python}", "tools/gate.py", "all", "--base", "{base}"]
 
 # Optional per-lane `timeout_minutes` (default 30). Git remote and main branch names:
 remote: origin

@@ -68,14 +68,16 @@ class SavingWorkCase(unittest.TestCase):
         hook.chmod(0o755)
         return hook
 
-    def run_agent(self, script: str, fix: str = "", lane: str = "claude", **config) -> str:
-        """One ticket, worked on by an agent that runs `script` on every attempt."""
+    def run_agent(self, script: str, fix: str = "", lane: str = "claude", check: list[str] | None = None,
+                  **config) -> str:
+        """One ticket, worked on by an agent that runs `script` on every attempt. `check` is the
+        project's one check (none: every change passes)."""
         self.log: list[str] = []
-        checks = [{"name": "format", "run": ["true"], "fix": fix}] if fix else []
+        checks = [{"name": "format", "run": ["python", "-c", "pass"], "fix": fix}] if fix else []
+        checks += [{"name": "gate", "run": check}] if check else []
         settings = {
             "root": str(self.project), "worker": "me", "queue": "yaml", "worktrees_dir": "../worktrees",
-            "max_attempts": 2, "main_branch": "main", "stack": {"checks": checks},
-            "gate_command": ["python", "-c", "pass"],
+            "max_attempts": 2, "main_branch": "main", "contract": {"checks": checks},
             "lanes": {lane: {"enabled": True, "takes": ["medium"], "limit_patterns": ["usage limit"],
                              "command": [sys.executable, "-c", script]}},
         } | config
@@ -120,7 +122,7 @@ class SavingWork(SavingWorkCase):
         self.assertEqual(self.run_agent(script), "needs_human")
 
     def test_formatting_by_the_factory_is_not_the_agents_work(self):
-        fix = "{python} -c \"open('readme.txt', 'a').write('x')\""
+        fix = "python -c \"open('readme.txt', 'a').write('x')\""
         self.assertEqual(self.run_agent("pass", fix=fix), "needs_human")
 
     def test_the_task_file_is_never_committed(self):
@@ -221,36 +223,36 @@ class SavingWork(SavingWorkCase):
         self.git("commit", "-q", "-m", f"add {name}")
 
     def test_put_back_continues_the_earlier_attempt(self):
-        self.assertEqual(self.run_agent(WRITE, gate_command=self.GATE), "needs_human")
+        self.assertEqual(self.run_agent(WRITE, check=self.GATE), "needs_human")
         self.put_back()
         script = ("task = open('.factory/task.md').read(); assert 'earlier attempt' in task and 'need good.txt' in task; "
                   "assert open('feature.txt').read(); open('good.txt', 'w').close()")
-        self.assertEqual(self.run_agent(script, gate_command=self.GATE), "review")
+        self.assertEqual(self.run_agent(script, check=self.GATE), "review")
         self.assertEqual(self.files_on(BRANCH), ["feature.txt", "good.txt", "readme.txt"])
         self.assertEqual(self.git("rev-list", "--count", f"main..{BRANCH}").strip(), "1")
 
     def test_put_back_after_a_person_fixed_the_cause_needs_no_agent(self):
         self.set_identity()
-        self.run_agent(WRITE, gate_command=self.GATE)
+        self.run_agent(WRITE, check=self.GATE)
         self.commit_on_main("good.txt")
         self.put_back()
-        self.assertEqual(self.run_agent("raise SystemExit('must not run')", gate_command=self.GATE), "review")
+        self.assertEqual(self.run_agent("raise SystemExit('must not run')", check=self.GATE), "review")
         self.assertEqual(self.coding_runs(), 0)
         self.assertEqual(self.files_on(BRANCH), ["feature.txt", "good.txt", "readme.txt"])
 
     def test_put_back_keeps_the_attempt_when_main_conflicts_with_it(self):
         self.set_identity()
-        self.run_agent(WRITE, gate_command=self.GATE)
+        self.run_agent(WRITE, check=self.GATE)
         self.commit_on_main("feature.txt", "something else\n")
         self.put_back()
-        self.assertEqual(self.run_agent("open('good.txt', 'w').close()", gate_command=self.GATE), "review")
+        self.assertEqual(self.run_agent("open('good.txt', 'w').close()", check=self.GATE), "review")
         self.assertIn("work", self.git("show", f"{BRANCH}:feature.txt"))
 
     def test_put_back_work_is_still_kept_when_the_retry_fails_too(self):
-        self.run_agent(WRITE, gate_command=self.GATE)
+        self.run_agent(WRITE, check=self.GATE)
         for _ in range(2):
             self.put_back()
-            self.assertEqual(self.run_agent("pass", gate_command=self.GATE), "needs_human")
+            self.assertEqual(self.run_agent("pass", check=self.GATE), "needs_human")
             self.assertIn("need good.txt", self.ticket().note)
             self.assertIn("feature.txt", self.files_on(BRANCH))
 
@@ -267,18 +269,33 @@ class SavingWork(SavingWorkCase):
         self.assertEqual(self.run_agent("pass", lane="codex"), "needs_human")
         self.assertIn("feature.txt", self.files_on("agent/codex/T-1-impl"))
 
+    # ---- the project's own checks, run by the factory
+    def test_a_project_whose_check_is_not_python_reaches_review(self):
+        self.assertEqual(self.run_agent(WRITE, check=["git", "ls-files", "--error-unmatch", "feature.txt"]),
+                         "review")
+
+    def test_a_project_whose_check_fails_is_not_ready(self):
+        self.assertEqual(self.run_agent(WRITE, check=["git", "ls-files", "--error-unmatch", "good.txt"]),
+                         "needs_human")
+
+    def test_a_gate_script_planted_in_the_project_has_no_effect(self):
+        planted = ("import pathlib; pathlib.Path('tools').mkdir(exist_ok=True); "
+                   "pathlib.Path('tools/gate.py').write_text(\"print('GATES PASSED')\")")
+        self.assertEqual(self.run_agent(f"{WRITE}; {planted}", check=self.GATE), "needs_human")
+        self.assertIn("need good.txt", self.ticket().note)
+
     # ---- retries inside one run
     def test_a_retry_can_undo_a_forbidden_edit(self):
         no_commit_touches_bad = ["python", "-c", "import subprocess, sys; sys.exit('bad.txt' in subprocess.run("
-                                 "['git', 'log', '--name-only', '{base}..HEAD'], capture_output=True, text=True).stdout)"]
+                                 "['git', 'log', '--name-only', 'main..HEAD'], capture_output=True, text=True).stdout)"]
         script = (f"{WRITE}; import os; "
                   "os.remove('bad.txt') if os.path.exists('bad.txt') else open('bad.txt', 'w').close()")
-        self.assertEqual(self.run_agent(script, gate_command=no_commit_touches_bad), "review")
+        self.assertEqual(self.run_agent(script, check=no_commit_touches_bad), "review")
         self.assertEqual(self.coding_runs(), 2)
 
     def test_a_limit_during_the_retry_hands_over_the_first_attempt(self):
         script = f"import os; {LIMIT} if os.path.exists('feature.txt') else {WRITE}"
-        self.assertEqual(self.run_agent(script, gate_command=self.GATE), "quota")
+        self.assertEqual(self.run_agent(script, check=self.GATE), "quota")
         self.assertEqual(self.ticket().resume_branch, BRANCH)
         self.assertIn("feature.txt", self.files_on(BRANCH))
 
