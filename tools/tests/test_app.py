@@ -203,6 +203,10 @@ class DraftCreateRun(Workspace):
                 break
             time.sleep(0.3)
         controller.stop()
+        # The board shows review before the run is written to history (the worktree is removed first,
+        # which is slow on Windows), so wait for the run to end before reading the history.
+        controller.thread.join(max(0.0, deadline - time.monotonic()))
+        self.assertFalse(controller.is_running)
         self.assertEqual((statuses["DEMO-5"], statuses["DEMO-6"]), ("review", "review"))
         log = "\n".join(controller.log_lines)
         self.assertIn("hit its usage limit", log)
