@@ -982,6 +982,12 @@ async function refresh() {
     app.data = data;
     assignLaneColours(data.lanes);
     $("#project-name").textContent = data.project || "";
+    const mode = data.is_demo ? "Demo" : "Live";
+    $("#project-mode").textContent = mode;
+    $("#checkout").textContent = data.checkout;
+    $("#project-context").title = [data.project_path, data.checkout, "Switch project"].join("\n");
+    $("#project-path").textContent = data.project_path;
+    $("#project-branch").textContent = mode + " · " + data.checkout;
     document.title = data.project ? `Handoff · ${data.project}` : "Handoff";
     updateRunStatus(Boolean(data.is_running), Boolean(data.is_stopping), Number(data.started_at) || Date.now() / 1000);
     watchForHandoffs(data.log);
@@ -1092,7 +1098,9 @@ function bindEvents() {
     $("#ticket-form").kind.addEventListener("change", syncTestFiles);
     $("#ticket-form").addEventListener("animationend", event => event.target.classList.remove("is-filled"));
 
+    $("#project-context").addEventListener("click", () => $("#project-details").showModal());
     document.addEventListener("keydown", event => {
+        if ($("#project-details").open) return;
         trapFocus(event);
         if (event.key === "Escape" && isComposerOpen()) {
             event.preventDefault();
