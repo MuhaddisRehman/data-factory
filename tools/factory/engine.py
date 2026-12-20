@@ -778,7 +778,9 @@ class Dispatcher:
         # The checks read settings from the agent's copy, so first make sure the agent left them, and the
         # tests it may not touch, alone. Reject such an edit, never quietly undo it: the agent is told
         # what it did wrong, and a person reviewing sees it.
-        changed = self._git(["diff", "--name-only", f"{base_ref}...HEAD"], path)[1].split("\n")
+        # --no-renames lists both sides of a rename, so moving a protected file away is caught too.
+        diff = ["diff", "--name-only", "--no-renames", f"{base_ref}...HEAD"]
+        changed = self._git(diff, path)[1].split("\n")
         problems = protect_violations(ticket.kind, [name for name in changed if name.strip()],
                                       self.contract["tests"], self.contract["check_settings"])
         if problems:

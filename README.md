@@ -234,7 +234,10 @@ agent needs its API.
 ```bash
 uv run python -m unittest discover -s tools/tests -t .   # factory tests
 uv run data-factory gate all                             # lint, format, tests, smoke, protect
+uv run pre-commit install                                # gates on commit, factory tests on push
 ```
+
+Where each kind of test goes, and why app tests may not import `tools`: [docs/TESTING.md](docs/TESTING.md).
 
 ## Results: a first A/B/C pilot
 

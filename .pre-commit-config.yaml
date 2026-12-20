@@ -1,4 +1,6 @@
-# Runs the same gates as the factory and CI on every commit. Install once: uv run pre-commit install
+# Runs the same gates as the factory and CI on every commit, and the factory's own tests before every
+# push. Install once: uv run pre-commit install (installs both hook types). CI still decides.
+default_install_hook_types: [pre-commit, pre-push]
 repos:
   - repo: local
     hooks:
@@ -8,3 +10,11 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        stages: [pre-commit]
+      - id: factory-tests
+        name: factory tests
+        entry: python -m unittest discover -s tools/tests -t .
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
