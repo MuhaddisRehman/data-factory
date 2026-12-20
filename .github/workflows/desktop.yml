@@ -3,7 +3,7 @@ name: desktop
 on:
   push:
     branches: [main]
-    tags: ["v*"]  # a version tag also publishes the Windows installer as a release
+    tags: ["v*"]  # a version tag also publishes the Windows and Linux builds as a release
   pull_request:
   workflow_dispatch:
 
@@ -178,12 +178,70 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+        run: desktop/engine/publish_release.sh "${{ github.ref_name }}" desktop/src-tauri/target/release/bundle/nsis/*.exe
+
+  # The Linux builds: an AppImage that runs on most distributions, and a .deb for Debian and Ubuntu,
+  # each with the engine inside. The engine is checked as built and as the AppImage carries it.
+  installer-linux:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write  # only the release step on a version tag uses it
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Build the engine
         run: |
-          notes="docs/releases/$TAG.md"
-          if [ ! -f "$notes" ]; then
-            echo "::error::Write $notes before pushing the tag."
-            exit 1
-          fi
-          gh release create "$TAG" desktop/src-tauri/target/release/bundle/nsis/*.exe \
-            --verify-tag --prerelease --title "Handoff $TAG (Windows test build)" --notes-file "$notes"
+          uv run --with pyinstaller pyinstaller --noconfirm --onedir \
+            --name factory-engine --distpath dist-engine --paths . \
+            --add-data "tools/factory/app_ui/web:tools/factory/app_ui/web" \
+            --exclude-module streamlit --exclude-module groq --exclude-module pandas \
+            desktop/engine/factory_engine.py
+      - name: Check the built engine
+        run: uv run python desktop/engine/smoke_engine.py dist-engine/factory-engine/factory-engine
+      - name: Linux libraries for the web view
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - name: Build the AppImage and the .deb
+        working-directory: desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --config src-tauri/tauri.linux.conf.json
+      - name: Check the engine inside the AppImage and the .deb
+        run: |
+          bundle=desktop/src-tauri/target/release/bundle
+          appimage=$(ls "$bundle"/appimage/*.AppImage | head -n 1)
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          engine=$(find "$RUNNER_TEMP/squashfs-root" -type f -name factory-engine -perm -u+x | head -n 1)
+          if [ -z "$engine" ]; then echo "::error::The AppImage carries no runnable engine."; exit 1; fi
+          echo "Engine in the AppImage: $engine"
+          uv run python desktop/engine/smoke_engine.py "$engine"
+          deb=$(ls "$bundle"/deb/*.deb | head -n 1)
+          dpkg-deb --contents "$deb" | grep -E "engine/factory-engine$"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handoff-linux
+          path: |
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+            desktop/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bundle=desktop/src-tauri/target/release/bundle
+          desktop/engine/publish_release.sh "${{ github.ref_name }}" "$bundle"/appimage/*.AppImage "$bundle"/deb/*.deb
