@@ -10,3 +10,7 @@ lanes.local.yaml
 # bench dry runs test the pipeline; they are not results
 data/bench/results-dry.jsonl
 data/bench/runs/*-dry.jsonl
+# the engine built by PyInstaller for the installer
+dist-engine/
+build/factory-engine/
+factory-engine.spec
