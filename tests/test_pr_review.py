@@ -170,6 +170,8 @@ def test_security_workflow_matches_required_job() -> None:
     import yaml
 
     workflow = Path(__file__).resolve().parents[1] / ".github/workflows/security.yml"
+    if not workflow.exists():  # the factory's self-tests copy tests/ without .github/
+        pytest.skip("no .github/workflows/security.yml in this checkout")
     config = yaml.load(workflow.read_text(encoding="utf8"), Loader=yaml.BaseLoader)
     assert config["name"] == "security"
     assert config["jobs"]["scan"]["name"] == pr_review.SECURITY_JOB
