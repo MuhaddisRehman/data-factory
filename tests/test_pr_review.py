@@ -99,3 +99,87 @@ def test_changed_head_during_review_discards_pass(tmp_path: Path) -> None:
     ):
         pr_review.queue(tmp_path, False, "", False)
     assert pr_review.read_reviews(tmp_path)[0]["verdict"] == "hold"
+
+
+def eligible_pull() -> dict:
+    pull = pull_request()
+    for check in pull["statusCheckRollup"]:
+        check.update(workflowName="gates", status="COMPLETED")
+    pull["statusCheckRollup"].append(
+        dict(name="PR security", workflowName="security", conclusion="SUCCESS", status="COMPLETED")
+    )
+    pull.update(
+        labels=[{"name": "auto-merge"}],
+        mergeStateStatus="CLEAN",
+        reviewDecision="",
+        latestReviews=[],
+    )
+    pull["files"][0].update(additions=2, deletions=1)
+    return pull
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"labels": []},
+        {"baseRefName": "main"},
+        {"mergeStateStatus": "BEHIND"},
+        {"reviewDecision": "REVIEW_REQUIRED"},
+        {"latestReviews": [{"state": "CHANGES_REQUESTED"}]},
+        {"files": [{"path": "tools/gate.py", "additions": 1, "deletions": 0}]},
+        {"files": [{"path": "app/large.py", "additions": 201, "deletions": 0}]},
+        {"statusCheckRollup": eligible_pull()["statusCheckRollup"][:-1]},
+    ],
+)
+def test_merge_requires_all_safeguards(change: dict) -> None:
+    assert pr_review.merge_blocker(eligible_pull() | change)
+
+
+def test_auto_merge_requires_fresh_review_and_pins_head(tmp_path: Path) -> None:
+    pull = eligible_pull()
+    listing = json.dumps([pull])
+    with (
+        patch.object(pr_review, "snapshot", return_value=pull),
+        patch.object(
+            pr_review, "run", side_effect=[listing, PATCH, PASS, listing, PATCH, PASS, "ahead", ""]
+        ) as runner,
+    ):
+        pr_review.queue(tmp_path, False, "", False)
+        assert runner.call_count == 3
+        pr_review.queue(tmp_path, False, "", False, can_merge=True)
+    runner.assert_called_with(
+        ["gh", "pr", "merge", "1", "--squash", "--match-head-commit", "abc"], tmp_path
+    )
+    assert pr_review.read_reviews(tmp_path)[0]["verdict"] == "merged"
+
+
+@pytest.mark.parametrize("status", ["behind", "diverged", "identical"])
+def test_merge_holds_outdated_branch(tmp_path: Path, status: str) -> None:
+    pull = eligible_pull()
+    with (
+        patch.object(pr_review, "snapshot", return_value=pull),
+        patch.object(pr_review, "run", side_effect=[json.dumps([pull]), PATCH, PASS, status]),
+    ):
+        pr_review.queue(tmp_path, False, "", False, can_merge=True)
+    assert pr_review.read_reviews(tmp_path)[0]["verdict"] == "hold"
+
+
+def test_security_workflow_matches_required_job() -> None:
+    import yaml
+
+    workflow = Path(__file__).resolve().parents[1] / "docs/workflows/security.yml"
+    config = yaml.load(workflow.read_text(encoding="utf8"), Loader=yaml.BaseLoader)
+    assert config["name"] == "security"
+    assert config["jobs"]["scan"]["name"] == pr_review.SECURITY_JOB
+    assert config["permissions"] == {"contents": "read"}
+    assert set(config["on"]["pull_request"]["branches"]) == {"main", "staging"}
+
+
+def test_label_removed_before_merge_discards_pass(tmp_path: Path) -> None:
+    pull = eligible_pull()
+    with (
+        patch.object(pr_review, "snapshot", side_effect=[pull, pull, pull | {"labels": []}]),
+        patch.object(pr_review, "run", side_effect=[json.dumps([pull]), PATCH, PASS, "ahead"]),
+    ):
+        pr_review.queue(tmp_path, False, "", False, can_merge=True)
+    assert pr_review.read_reviews(tmp_path)[0]["verdict"] == "hold"
