@@ -36,7 +36,10 @@
       <h3>Open another project</h3>
       <form class="open-project">
         <label class="field">Project folder
-          <input name="path" autocomplete="off" spellcheck="false" required>
+          <span class="path-row">
+            <input name="path" autocomplete="off" spellcheck="false" required>
+            <button type="button" class="button browse-folder">Browse…</button>
+          </span>
         </label>
         <p class="field-hint open-hint" role="status" aria-live="polite">Stop the agents first. This window then opens the new project.</p>
         <button type="submit" class="button primary">Open</button>

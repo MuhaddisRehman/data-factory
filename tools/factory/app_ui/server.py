@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
-from ..projects import ProjectError, ProjectSwitcher
+from ..projects import NeedsSetup, ProjectError, ProjectSwitcher
 from .controller import Controller
 from .stream import CLOSED, EventHub
 
@@ -256,8 +256,11 @@ def make_server(
                 self._json({"ok": True})
                 self.server.request_shutdown()  # type: ignore[attr-defined]
                 return
-            if route == "/api/projects/open":
-                self._open_project()
+            if route in ("/api/projects/open", "/api/projects/setup"):
+                self._open_project(is_setup=route.endswith("/setup"))
+                return
+            if route == "/api/projects/browse":
+                self._browse()
                 return
             try:
                 body = self._body()
@@ -295,20 +298,35 @@ def make_server(
             except Exception as exc:  # every error reaches the page as a readable message
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
-        def _open_project(self) -> None:
-            """Checks and remembers the folder, answers, and only then restarts onto it, so the page
-            always hears whether it worked."""
+        def _open_project(self, is_setup: bool) -> None:
+            """Checks and remembers the folder (setting it up first, if asked), answers, and only
+            then restarts onto it, so the page always hears whether it worked."""
             if projects is None:
                 self._json({"error": "This window can't switch projects."}, HTTPStatus.NOT_FOUND)
                 return
             try:
-                result = projects.open(str(self._body().get("path", "")))
+                body = self._body()
+                path = str(body.get("path", ""))
+                result = projects.set_up(path, body) if is_setup else projects.open(path)
+            except NeedsSetup as needs:
+                answer = {"error": str(needs), "needs_setup": True, "path": str(needs.folder)}
+                self._json(answer, HTTPStatus.BAD_REQUEST)
+                return
             except (ProjectError, ValueError) as error:
                 self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
                 return
             self.server.exit_code = RESTART_EXIT_CODE  # type: ignore[attr-defined]
             self._json({"ok": True, "result": result})
             self.server.request_shutdown()  # type: ignore[attr-defined]
+
+        def _browse(self) -> None:
+            if projects is None:
+                self._json({"error": "This window can't switch projects."}, HTTPStatus.NOT_FOUND)
+                return
+            try:
+                self._json({"ok": True, "result": projects.browse()})
+            except ProjectError as error:
+                self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
     server = EngineServer(("127.0.0.1", port), Handler)
     server.projects = projects

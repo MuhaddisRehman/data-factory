@@ -15,11 +15,33 @@
     Nothing in the folder changes until you approve a change.</p>
   <form class="open-project">
     <label class="field">Project folder
-      <input name="path" autocomplete="off" spellcheck="false" required
-             placeholder="C:\Users\you\code\my-project">
+      <span class="path-row">
+        <input name="path" autocomplete="off" spellcheck="false" required
+               placeholder="C:\Users\you\code\my-project">
+        <button type="button" class="button browse-folder">Browse…</button>
+      </span>
     </label>
-    <p class="field-hint open-hint" role="status" aria-live="polite">On Windows: hold Shift, right-click the folder, choose “Copy as path”, then paste it here.</p>
+    <p class="field-hint open-hint" role="status" aria-live="polite">Pick the folder, or paste its full path.</p>
     <button type="submit" class="button primary large">Open</button>
+  </form>
+  <form class="set-up-project" hidden>
+    <h2>Set up <span class="set-up-name">this project</span></h2>
+    <p class="open-lede">Tell Handoff how to check the work in it. It runs these on a clean copy of the project now,
+      before any AI works on it, and keeps them in its own settings, not in the project.</p>
+    <label class="field">Check commands <span class="field-note">one per line, such as <code>npm test</code>. The first is the one the AI runs before it finishes.</span>
+      <textarea name="checks" rows="3" required spellcheck="false"></textarea>
+    </label>
+    <label class="field">Setup commands <span class="field-note">optional, one per line: what a fresh copy needs first, such as <code>npm ci</code></span>
+      <textarea name="setup" rows="2" spellcheck="false"></textarea>
+    </label>
+    <label class="field">Test files <span class="field-note">optional patterns, such as <code>tests/*</code> or <code>*.test.ts</code>. Only a tests ticket may change them.</span>
+      <input name="tests" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field">Check settings <span class="field-note">optional patterns no AI may change, such as <code>package.json</code></span>
+      <input name="check_settings" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="field-hint set-up-hint" role="status" aria-live="polite"></p>
+    <button type="submit" class="button primary large">Check and set up</button>
   </form>
   <h2 class="recent-heading">Recent</h2>
   <ul class="recent-projects" hidden></ul>

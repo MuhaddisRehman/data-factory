@@ -13,5 +13,13 @@
         hint.classList.add("bad");
     }
     heading.hidden = list.hidden;
-    page.querySelector("input[name=path]").focus();
+    const pathField = page.querySelector("input[name=path]");
+    const handedOver = decodeURIComponent(location.hash.slice(1));
+    if (handedOver) {
+        // The project dialog sent a folder that needs setting up.
+        pathField.value = handedOver;
+        page.querySelector("form.open-project").requestSubmit();
+    } else {
+        pathField.focus();
+    }
 })();

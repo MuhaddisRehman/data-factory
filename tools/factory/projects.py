@@ -12,17 +12,23 @@ import json
 import os
 import shutil
 import subprocess
-import sys
+import sys  # noqa: F401 (tests point sys.platform elsewhere through this module)
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from .config import SHARED_FILE, ContractError, load_config, project_contract
+from .config import (
+    HOME_VARIABLE,  # noqa: F401 (part of this module's interface)
+    SHARED_FILE,
+    ContractError,
+    load_config,
+    project_contract,
+    settings_file,
+    settings_folder,
+)
 
-APP_FOLDER_NAME = "Handoff"
-HOME_VARIABLE = "HANDOFF_HOME"  # points the settings folder elsewhere, for tests or a portable copy
 RECENT_FILE = "projects.json"
 MAX_RECENT = 8
 GIT_TIMEOUT_SECONDS = 10
@@ -34,29 +40,23 @@ class ProjectError(ValueError):
     """A folder Handoff cannot open, with a reason the person can act on."""
 
 
+class NeedsSetup(ProjectError):
+    """A Git project Handoff could open once a person says how to check its work."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(
+            f"{folder.name} isn't set up for Handoff yet. Tell Handoff how to check the work "
+            "in it, and it saves that outside the project."
+        )
+        self.folder = folder
+
+
 @dataclass(frozen=True)
 class OpeningChoice:
     """What the engine opens at start: a project, or nothing yet with a note saying why."""
 
     project: Path | None
     notice: str = ""
-
-
-def settings_folder() -> Path:
-    """Where Handoff keeps its own files: AppData on Windows, Application Support on macOS,
-    the XDG config folder elsewhere."""
-    override = os.environ.get(HOME_VARIABLE)
-    if override:
-        return Path(override)
-    if sys.platform == "win32":
-        app_data = os.environ.get("APPDATA")
-        base = Path(app_data) if app_data else Path.home() / "AppData" / "Roaming"
-        return base / APP_FOLDER_NAME
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / APP_FOLDER_NAME
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(config_home) if config_home else Path.home() / ".config"
-    return base / APP_FOLDER_NAME.lower()
 
 
 def recent_projects() -> list[Path]:
@@ -119,8 +119,8 @@ def _repository_top(folder: Path) -> Path | None:
     return Path(top) if result.returncode == 0 and top else None
 
 
-def check_project(text: str | Path) -> Path:
-    """The folder Handoff can open for `text`, or a ProjectError that says what to do instead."""
+def check_repository(text: str | Path) -> Path:
+    """The top folder of a Git repository for `text`, or a ProjectError that says what is wrong."""
     cleaned = clean_path_text(str(text))
     if not cleaned:
         raise ProjectError("Paste the full path of your project folder.")
@@ -143,15 +143,20 @@ def check_project(text: str | Path) -> Path:
         )
     if not _is_same_folder(top, folder):
         raise ProjectError(f"{folder} is inside the Git repository {top}. Open {top} instead.")
-    if not (folder / SHARED_FILE).is_file():
-        raise ProjectError(
-            f"{folder.name} has no {SHARED_FILE} yet, so Handoff doesn't know how to check the "
-            f"work in it. Add one, then open the folder again."
-        )
+    return folder
+
+
+def check_project(text: str | Path) -> Path:
+    """The folder Handoff can open for `text`, or a ProjectError that says what to do instead:
+    NeedsSetup when it is a Git project with no settings yet."""
+    folder = check_repository(text)
+    path = settings_file(folder)
+    if path is None:
+        raise NeedsSetup(folder)
     try:
         project_contract(load_config(folder))
     except (ContractError, yaml.YAMLError, OSError) as error:
-        raise ProjectError(f"{SHARED_FILE} in {folder.name} can't be used: {error}") from error
+        raise ProjectError(f"{path.name} for {folder.name} can't be used: {error}") from error
     return folder
 
 
@@ -212,3 +217,19 @@ class ProjectSwitcher:
             raise ProjectError(f"{folder.name} is already open.")
         remember_project(folder)
         return {"path": str(folder), "name": folder.name}
+
+    def set_up(self, text: str, form: dict[str, Any]) -> dict[str, str]:
+        """Sets up a Git project with no settings yet (see project_setup.py), then opens it."""
+        from .project_setup import SetupAnswers, set_up_project
+
+        if self._is_busy():
+            raise ProjectError("Stop the agents before you switch projects.")
+        folder = set_up_project(text, SetupAnswers.from_form(form))
+        remember_project(folder)
+        return {"path": str(folder), "name": folder.name}
+
+    def browse(self) -> str:
+        """A folder the person picks in the system's own dialog, or "" if they cancel."""
+        from .folder_dialog import ask_for_folder
+
+        return ask_for_folder("Choose your project folder")
