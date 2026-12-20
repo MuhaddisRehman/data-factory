@@ -119,6 +119,20 @@ async function api(path, body) {
     return data.result !== undefined ? data.result : data;
 }
 
+// The desktop app can open another project in this window; a browser tab shows the command instead.
+let isProjectSwitcherMounted = false;
+async function showProjectSwitcher() {
+    if (isProjectSwitcherMounted) return;
+    isProjectSwitcherMounted = true;
+    try {
+        const view = await mountProjectSwitcher($("#project-switch"));
+        $("#project-switch").hidden = !view.can_switch;
+        $("#project-switch-terminal").hidden = Boolean(view.can_switch);
+    } catch {
+        isProjectSwitcherMounted = false;
+    }
+}
+
 function setHtml(element, html) {
     if (renderedHtml.get(element) === html) return false;
     element.innerHTML = html;
@@ -1098,7 +1112,10 @@ function bindEvents() {
     $("#ticket-form").kind.addEventListener("change", syncTestFiles);
     $("#ticket-form").addEventListener("animationend", event => event.target.classList.remove("is-filled"));
 
-    $("#project-context").addEventListener("click", () => $("#project-details").showModal());
+    $("#project-context").addEventListener("click", () => {
+        $("#project-details").showModal();
+        showProjectSwitcher();
+    });
     document.addEventListener("keydown", event => {
         if ($("#project-details").open) return;
         trapFocus(event);

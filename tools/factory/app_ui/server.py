@@ -10,6 +10,10 @@ a different origin (`tauri://localhost`, or `http://tauri.localhost` on Windows)
 answers the CORS preflight for exactly the origins it was given and refuses any other `Origin`.
 The token reaches the desktop page through Tauri, never through HTML. Live updates come from
 `GET /api/events` (Server-Sent Events, see stream.py).
+
+In the desktop app the engine also chooses the project (see projects.py). With none open yet, it
+serves the "Open a project" page instead of the control room. Opening another project ends the
+engine with RESTART_EXIT_CODE, and the desktop shell starts it again at once on the new project.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
+from ..projects import ProjectError, ProjectSwitcher
 from .controller import Controller
 from .stream import CLOSED, EventHub
 
@@ -36,6 +41,8 @@ ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 # Where the Tauri web view runs: macOS and Linux, then Windows (http, and https if it is turned on).
 DESKTOP_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
 HANDSHAKE_PREFIX = "WORKSHOP-ENGINE "  # the desktop shell looks for this line on stdout
+RESTART_EXIT_CODE = 75  # "start me again": another project was opened (engine.rs knows it too)
+OPEN_PROJECT_PAGE = "open.html"
 STREAM_WAIT_SECONDS = 1.0  # how long a stream waits for news before checking again
 KEEPALIVE_SECONDS = 15.0
 SHUTDOWN_WAIT_SECONDS = 10.0  # how long the factory may take to stop before the engine exits
@@ -50,6 +57,19 @@ SECURITY_POLICY = (
 )
 
 
+class NoProject:
+    """Stands in for the controller until a project is open: nothing runs, nothing to show."""
+
+    is_running = False
+    thread = None
+
+    def state(self) -> dict[str, Any]:
+        return {"needs_project": True, "is_running": False, "log": []}
+
+    def close(self) -> None:
+        pass
+
+
 class EngineServer(ThreadingHTTPServer):
     """The HTTP server plus what its handlers share: the token and the event hub."""
 
@@ -57,6 +77,8 @@ class EngineServer(ThreadingHTTPServer):
     token: str
     hub: EventHub
     controller: Controller
+    projects: ProjectSwitcher | None
+    exit_code: int = 0
 
     def request_shutdown(self) -> None:
         """Stops claiming, cancels any install or sign-in, ends every event stream, then stops
@@ -70,7 +92,10 @@ class EngineServer(ThreadingHTTPServer):
 
 
 def make_server(
-    controller: Controller, port: int = 0, allowed_origins: tuple[str, ...] = ()
+    controller: Controller | NoProject,
+    port: int = 0,
+    allowed_origins: tuple[str, ...] = (),
+    projects: ProjectSwitcher | None = None,
 ) -> EngineServer:
     token = secrets.token_urlsafe(TOKEN_BYTES)
     hub = EventHub(controller)
@@ -130,7 +155,7 @@ def make_server(
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             data = path.read_bytes()
-            if path.name == "index.html":
+            if path.suffix == ".html":
                 data = data.replace(b"{{TOKEN}}", token.encode())
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", TYPES.get(path.suffix, "application/octet-stream"))
@@ -196,13 +221,18 @@ def make_server(
                 return
             route = urlparse(self.path).path
             if not route.startswith("/api/"):
-                self._static("index.html" if route in ("/", "") else route.lstrip("/"))
+                needs_project = projects is not None and projects.current is None
+                home = OPEN_PROJECT_PAGE if needs_project else "index.html"
+                self._static(home if route in ("/", "") else route.lstrip("/"))
                 return
             if not (self._is_origin_ok() and self._is_authed()):
                 self._json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
                 return
             if route == "/api/events":
                 self._events()
+                return
+            if route == "/api/projects":
+                self._json(projects.view() if projects else {"can_switch": False})
                 return
             views = {
                 "/api/state": controller.state,
@@ -225,6 +255,9 @@ def make_server(
             if route == "/api/shutdown":
                 self._json({"ok": True})
                 self.server.request_shutdown()  # type: ignore[attr-defined]
+                return
+            if route == "/api/projects/open":
+                self._open_project()
                 return
             try:
                 body = self._body()
@@ -262,7 +295,23 @@ def make_server(
             except Exception as exc:  # every error reaches the page as a readable message
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
+        def _open_project(self) -> None:
+            """Checks and remembers the folder, answers, and only then restarts onto it, so the page
+            always hears whether it worked."""
+            if projects is None:
+                self._json({"error": "This window can't switch projects."}, HTTPStatus.NOT_FOUND)
+                return
+            try:
+                result = projects.open(str(self._body().get("path", "")))
+            except (ProjectError, ValueError) as error:
+                self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.server.exit_code = RESTART_EXIT_CODE  # type: ignore[attr-defined]
+            self._json({"ok": True, "result": result})
+            self.server.request_shutdown()  # type: ignore[attr-defined]
+
     server = EngineServer(("127.0.0.1", port), Handler)
+    server.projects = projects
     server.token = token
     server.hub = hub
     server.controller = controller
@@ -302,15 +351,17 @@ def _exit_when_stdin_closes(server: EngineServer) -> None:
 
 
 def serve_headless(
-    controller: Controller,
+    controller: Controller | NoProject,
     port: int = 0,
     extra_origins: tuple[str, ...] = (),
     should_watch_stdin: bool = True,
     handshake_out: TextIO | None = None,
-) -> None:
+    projects: ProjectSwitcher | None = None,
+) -> int:
     """The engine for the desktop app. Prints one handshake line on stdout, then serves until
-    `POST /api/shutdown`, or until stdin closes."""
-    server = make_server(controller, port, DESKTOP_ORIGINS + extra_origins)
+    `POST /api/shutdown`, until stdin closes, or until another project is opened. Returns the exit
+    code: RESTART_EXIT_CODE after opening another project, else 0."""
+    server = make_server(controller, port, DESKTOP_ORIGINS + extra_origins, projects)
     handshake = {"port": server.server_address[1], "token": server.token}
     print(HANDSHAKE_PREFIX + json.dumps(handshake), file=handshake_out or sys.stdout, flush=True)
     if should_watch_stdin:
@@ -324,6 +375,7 @@ def serve_headless(
         if controller.thread:
             controller.thread.join(SHUTDOWN_WAIT_SECONDS)
         server.server_close()
+    return server.exit_code
 
 
 def is_handoff_at(url: str) -> bool:

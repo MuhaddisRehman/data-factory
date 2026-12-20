@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Handoff · Open a project</title>
+<link rel="stylesheet" href="style.css">
+<meta name="df-token" content="{{TOKEN}}">
+</head>
+<body data-view="open">
+<main class="open-page" id="open-page">
+  <h1>Open a project</h1>
+  <p class="open-lede">Handoff works in a Git project with a <code>factory.yaml</code> that says how to check its work.
+    Nothing in the folder changes until you approve a change.</p>
+  <form class="open-project">
+    <label class="field">Project folder
+      <input name="path" autocomplete="off" spellcheck="false" required
+             placeholder="C:\Users\you\code\my-project">
+    </label>
+    <p class="field-hint open-hint" role="status" aria-live="polite">On Windows: hold Shift, right-click the folder, choose “Copy as path”, then paste it here.</p>
+    <button type="submit" class="button primary large">Open</button>
+  </form>
+  <h2 class="recent-heading">Recent</h2>
+  <ul class="recent-projects" hidden></ul>
+</main>
+<script src="projects.js"></script>
+<script src="open.js"></script>
+</body>
+</html>

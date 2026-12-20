@@ -1555,3 +1555,20 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
   .view-tab { flex: 1; white-space: nowrap; }
   .topbar kbd { display: none; }
 }
+
+/* ================================================================ opening a project */
+.open-page { max-width: 640px; margin: 0 auto; padding: 72px 32px; display: grid; gap: 16px; }
+.open-page h1 { font-size: 26px; margin: 0; }
+.open-lede { color: var(--text-2); margin: 0; }
+.open-project { display: grid; gap: 10px; justify-items: start; }
+.open-project .field { width: 100%; }
+.recent-heading { font-size: 14px; margin: 16px 0 0; color: var(--text-2); }
+.recent-heading[hidden] { display: none; }
+.recent-projects { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.recent-projects[hidden] { display: none; }
+.recent-project { width: 100%; height: auto; padding: 10px 12px; display: grid; gap: 2px;
+  justify-items: start; text-align: left; }
+.recent-path { color: var(--muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.project-switch { display: grid; gap: 10px; margin-top: 12px; }
+.project-switch[hidden] { display: none; }
+.project-switch h3 { font-size: 14px; margin: 0; }

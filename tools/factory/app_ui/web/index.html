@@ -32,7 +32,18 @@
     <h2 id="project-heading">Current project</h2>
     <p id="project-path"></p>
     <p id="project-branch"></p>
-    <details>
+    <section class="project-switch" id="project-switch" hidden>
+      <h3>Open another project</h3>
+      <form class="open-project">
+        <label class="field">Project folder
+          <input name="path" autocomplete="off" spellcheck="false" required>
+        </label>
+        <p class="field-hint open-hint" role="status" aria-live="polite">Stop the agents first. This window then opens the new project.</p>
+        <button type="submit" class="button primary">Open</button>
+      </form>
+      <ul class="recent-projects" hidden></ul>
+    </section>
+    <details id="project-switch-terminal">
       <summary>Switch project</summary>
       <p>In a terminal in the data-factory folder, run this command with the full path to a trusted folder containing factory.yaml.</p>
       <code>uv run data-factory app --port 0 --project "/path/to/project"</code>
@@ -383,6 +394,7 @@
 </aside>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="projects.js"></script>
 <script src="setup.js"></script>
 <script src="app.js"></script>
 </body>

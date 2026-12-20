@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 # Never copied into a demo, bench or test project: the desktop app's packages and build output
 # (gigabytes, and nothing an agent needs).
-BUILD_OUTPUT = ("node_modules", "target", "dist")
+BUILD_OUTPUT = ("node_modules", "target", "dist", "dist-engine")
 SHARED_FILE = "factory.yaml"
 LOCAL_FILE = "lanes.local.yaml"
 

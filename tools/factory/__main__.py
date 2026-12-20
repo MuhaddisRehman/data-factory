@@ -149,11 +149,15 @@ def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]
     import tempfile
 
     from .app_ui.controller import Controller
-    from .app_ui.server import serve_headless
+    from .app_ui.server import NoProject, serve_headless
+    from .config import ROOT
     from .demo import ROUTING_SEED, demo_config, make_workspace
+    from .projects import ProjectError, ProjectSwitcher, choose_at_start, remember_project
 
     handshake_out = sys.stdout
     sys.stdout = sys.stderr  # for the rest of this process
+    switcher = None
+    controller: Controller | NoProject
     if is_demo:
         if pace:  # the simulated agents think this long per attempt, so the scene can be watched
             os.environ["DF_SIM_THINKING_SECONDS"] = str(pace)
@@ -161,11 +165,27 @@ def cmd_serve(project: Path | None, is_demo: bool, port: int, origins: list[str]
         config = demo_config(make_workspace(parent))
         controller = Controller(config, rng=random.Random(ROUTING_SEED), is_demo=True)
     else:
-        controller = Controller(load_config(project.resolve()) if project else load_config())
-    if sessions:  # try several sessions per lane without editing lanes.local.yaml
+        # A checkout may fall back to its own folder; the installed app has none, so it asks.
+        fallback = None if getattr(sys, "frozen", False) else ROOT
+        try:
+            choice = choose_at_start(project, fallback)
+        except ProjectError as error:
+            raise SystemExit(f"Can't open {project}: {error}") from error
+        if choice.project is None:
+            controller = NoProject()
+        else:
+            remember_project(choice.project)
+            controller = Controller(load_config(choice.project))
+        current = controller
+        switcher = ProjectSwitcher(choice.project, choice.notice, lambda: current.is_running)
+    if sessions and isinstance(controller, Controller):  # several sessions per lane, for trying it
         for lane in (controller.config.get("lanes") or {}).values():
             lane["sessions"] = sessions
-    serve_headless(controller, port, tuple(origins), handshake_out=handshake_out)
+    exit_code = serve_headless(
+        controller, port, tuple(origins), handshake_out=handshake_out, projects=switcher
+    )
+    if exit_code:
+        raise SystemExit(exit_code)
 
 
 def main() -> None:
@@ -191,7 +211,8 @@ def main() -> None:
     bench.add_argument("--dry-run", action="store_true", help="simulated agents: no subscription, no tokens")
     sub.add_parser("dashboard", help="open the results dashboard in your browser")
     serve_parser = sub.add_parser("serve", help="the engine for the desktop app")
-    serve_parser.add_argument("--project", type=Path, default=None, help="project folder")
+    serve_parser.add_argument("--project", type=Path, default=None,
+                              help="project folder (default: the last one opened, else ask)")
     serve_parser.add_argument("--demo", action="store_true", help="a fresh demo project instead")
     serve_parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
     serve_parser.add_argument("--allow-origin", action="append", default=[],
