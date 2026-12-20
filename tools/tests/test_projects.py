@@ -88,8 +88,9 @@ class SettingsFolder(unittest.TestCase):
             with (
                 self.subTest(platform=platform),
                 mock.patch.object(projects.sys, "platform", platform),
-                mock.patch.dict(os.environ, environment, clear=True),
+                mock.patch.dict(os.environ, environment),
             ):
+                os.environ.pop(projects.HOME_VARIABLE, None)
                 self.assertEqual(settings_folder().parts[-2:], ending)
 
     def test_the_override_wins(self):
@@ -178,6 +179,13 @@ class OpeningAtStart(WithSettingsFolder):
         remember_project(make_project(self.scratch, "old"))
         given = make_project(self.scratch, "given")
         self.assertEqual(choose_at_start(given).project, given)
+
+    def test_a_given_relative_folder_is_read_from_the_current_folder(self):
+        given = make_project(self.scratch, "given")
+        previous = Path.cwd()
+        os.chdir(self.scratch)
+        self.addCleanup(os.chdir, previous)
+        self.assertEqual(choose_at_start(Path("given")).project, given)
 
     def test_a_given_folder_that_cannot_open_is_an_error(self):
         with self.assertRaises(ProjectError):

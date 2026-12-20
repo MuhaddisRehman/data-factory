@@ -105,6 +105,9 @@ def _repository_top(folder: Path) -> Path | None:
         result = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
             cwd=folder,
+            # Never the engine's own stdin: the desktop shell's pipe, which a thread is reading. On
+            # Windows, starting a program that inherits a pipe with a read waiting on it can hang.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT_SECONDS,
@@ -160,8 +163,8 @@ def choose_at_start(given: Path | None, fallback: Path | None = None) -> Opening
     A remembered one that no longer works is not replaced by an older one, which would surprise;
     the app asks instead and says what happened.
     """
-    if given is not None:
-        return OpeningChoice(check_project(given))
+    if given is not None:  # typed in a terminal, so a relative path means from here
+        return OpeningChoice(check_project(given.expanduser().resolve()))
     recent = recent_projects()
     if recent:
         try:
