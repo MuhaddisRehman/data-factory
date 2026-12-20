@@ -114,8 +114,9 @@ list of recent projects live in `%APPDATA%\Handoff`, not in your project; Handof
 in the project (`tickets.yaml`, `.factory/`) go in the repository's local Git exclude list. It
 reopens the last project next time; to change it, click the project name in the top bar.
 
-Pushing a version tag such as `v0.1.0-alpha.1` publishes the installer as a GitHub release, with
-the notes in `docs/releases/<tag>.md`.
+The same workflow builds Linux packages, `handoff-linux` (an AppImage and a .deb), with the
+engine inside. Pushing a version tag such as `v0.1.0-alpha.2` publishes the Windows installer and
+the Linux packages together as a GitHub release, with the notes in `docs/releases/<tag>.md`.
 
 ## Use it with your own subscriptions
 
