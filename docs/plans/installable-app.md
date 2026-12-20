@@ -257,4 +257,13 @@ project: run `uv add --dev ruff`").
   - Done in the browser app: install, sign in, test, on/off, local or GitHub, first ticket.
   - Left: project picker (needs Phase 1), model picker, adding a custom tool.
 - [ ] Phase 4: PyInstaller + pywebview, AppImage / dmg / exe, CI release
+  - Done on `feat/installable-app` (2026-12-20), Windows first because the testers use Windows:
+    the Tauri shell (not pywebview) shows the Handoff page and starts the engine bundled with it
+    as a PyInstaller folder. CI builds an NSIS installer (current user, no admin), installs it on
+    the runner and checks the installed engine (`desktop/engine/smoke_engine.py`).
+  - The engine chooses the project: `--project`, else the last one opened, else an "Open a
+    project" page (typed path, recent list). Opening another one restarts the engine on it
+    (exit code 75). Recent projects live in the user's settings folder (`tools/factory/projects.py`).
+  - Left: a native folder picker, `init` for a project with no `factory.yaml`, the demo in the
+    installed app, macOS and Linux bundles, a release on a tag, and a try on a clean Windows PC.
 - [ ] Phase 5: tests, clean-machine run, one real outside project
