@@ -17,6 +17,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from analytics.pr_review import read_reviews  # noqa: E402
 from analytics.stats import (  # noqa: E402
     condition_summary,
     lane_summary,
@@ -71,8 +72,37 @@ def measure_chart(summary: pd.DataFrame, column: str, title: str, axis_format: s
     return (bars + labels).configure_view(stroke=None).configure_title(anchor="start", color=TEXT_PRIMARY)
 
 
+@st.fragment(run_every="30s")
+def review_board() -> None:
+    from datetime import UTC, datetime
+
+    st.title("PR reviews")
+    report = ROOT / ".factory" / "reviews.json"
+    if not report.exists():
+        st.info("Start the queue with python -m analytics.pr_review --run --watch")
+        return
+    updated = datetime.fromtimestamp(report.stat().st_mtime, UTC)
+    st.caption(f"Local snapshot from {updated:%Y-%m-%d %H:%M UTC}. Verify the commit before merging.")
+    rows = read_reviews(ROOT)
+    ready = sum(row["verdict"] == "pass" for row in rows)
+    st.subheader(f"{len(rows) - ready} need attention · {ready} ready")
+    show_all = st.checkbox("Include passing reviews")
+    for row in rows:
+        if row["verdict"] == "pass" and not show_all:
+            continue
+        with st.container(border=True):
+            st.text(f'#{row["number"]}  {row["verdict"].upper()}  {row["head"][:10]}')
+            st.text(f'Author {row["author"] or "unknown"}  ·  Reviewer {row["reviewer"] or "pending"}'
+                    f'  ·  {row.get("seconds", "–")} seconds')
+            for finding in row["findings"]:
+                st.text(finding)
+
+
 def main() -> None:
     st.set_page_config(page_title="data-factory", layout="wide")
+    if st.sidebar.radio("View", ["Experiment", "PR reviews"]) == "PR reviews":
+        review_board()
+        return
     st.title("data-factory: what each setup costs per finished goal")
     include_dry_runs = st.toggle("Include dry runs (simulated agents, made-up tokens)", value=False)
     results = load_results(RESULTS_DIR, include_dry_runs)
