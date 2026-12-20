@@ -8,7 +8,7 @@ from unittest import mock
 
 from tools.factory.app_ui.controller import Controller
 from tools.tests.fake_tools import add_tool
-from tools.tests.test_saving_work import BRANCH, LIMIT, WRITE, SavingWorkCase
+from tools.tests.support.repository import BRANCH, LIMIT, WRITE, SavingWorkCase
 
 PULL_REQUEST = "https://example.com/pull/1"
 TESTS_TICKET = "  - {key: T-2, summary: Tests, difficulty: medium, kind: tests, covers: T-1, files: [tests/t.txt], status: todo}\n"

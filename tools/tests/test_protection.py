@@ -4,7 +4,7 @@ Run: python -m unittest tools.tests.test_protection -v
 import unittest
 
 from tools.factory.model import protect_violations
-from tools.tests.test_saving_work import SavingWorkCase
+from tools.tests.support.repository import SavingWorkCase
 
 PROTECTED_FILES = ("factory.yaml", "lanes.local.yaml")
 GRADED_BY = "agents may not edit the rules they are graded by"

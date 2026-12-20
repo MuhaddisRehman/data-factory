@@ -18,7 +18,7 @@ from tools.factory.app_ui.drafting import clean_paths, find_json
 from tools.factory.engine import Dispatcher, only_dispatcher_here, run_cmd
 from tools.factory.model import Ticket, eligible_lanes
 from tools.tests.fake_tools import add_tool, path_with_only
-from tools.tests.test_saving_work import BRANCH, LIMIT, WRITE, SavingWorkCase
+from tools.tests.support.repository import BRANCH, LIMIT, WRITE, SavingWorkCase
 
 WAIT_SECONDS = 20
 SIGNED_OUT = "import sys; print('Not logged in. Please run /login'); sys.exit(1)"
