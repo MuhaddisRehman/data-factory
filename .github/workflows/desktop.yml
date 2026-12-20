@@ -219,7 +219,7 @@ jobs:
         working-directory: desktop
         run: |
           pnpm install --frozen-lockfile
-          pnpm tauri build --config src-tauri/tauri.linux.conf.json
+          pnpm tauri build --config src-tauri/tauri.linux-packages.conf.json
       - name: Check the engine inside the AppImage and the .deb
         run: |
           bundle=desktop/src-tauri/target/release/bundle
