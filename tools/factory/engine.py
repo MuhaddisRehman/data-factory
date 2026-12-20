@@ -62,6 +62,7 @@ QUOTA, STOPPED, UNAVAILABLE = "quota", "stopped", "unavailable"
 CUT_SHORT = (QUOTA, STOPPED, UNAVAILABLE)
 NOT_FOUND = "command not found: "
 CHECK_SUFFIX = "-check"  # beside an agent's folder: the clean copy its work is checked in
+SETUP_TIMEOUT_SECONDS = 1800  # a project's first install, such as `npm ci`, can take minutes
 KILL_WAIT_SECONDS = 3.0
 HALT_CHECK_SECONDS = 0.3
 SIGNED_OUT_PATTERN = re.compile(
@@ -809,6 +810,12 @@ class Dispatcher:
         if code != 0:
             return code, f"Could not make a clean copy to check:\n{out[-1000:]}"
         try:
+            # A fresh copy has none of what the project installs (node_modules, say): the project's own
+            # setup commands put it there, as they would for a person cloning it.
+            for command in self.contract["setup"]:
+                code, out = self.runner(command, check, SETUP_TIMEOUT_SECONDS)
+                if code != 0:
+                    return 1, f"[setup] FAILED: {' '.join(command)}\n{out[-2000:]}\nGATES FAILED"
             is_passed, report = run_all(self.contract, check, self.runner)
             return (0 if is_passed else 1), report + ("\nGATES PASSED" if is_passed else "\nGATES FAILED")
         finally:

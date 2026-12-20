@@ -264,6 +264,11 @@ project: run `uv add --dev ruff`").
   - The engine chooses the project: `--project`, else the last one opened, else an "Open a
     project" page (typed path, recent list). Opening another one restarts the engine on it
     (exit code 75). Recent projects live in the user's settings folder (`tools/factory/projects.py`).
-  - Left: a native folder picker, `init` for a project with no `factory.yaml`, the demo in the
-    installed app, macOS and Linux bundles, a release on a tag, and a try on a clean Windows PC.
+  - Done on `feat/tester-blockers`: a Browse button (the engine shows Tk's folder dialog; not on
+    macOS), setting up a project with no `factory.yaml` in the app (commands typed by the person,
+    proved on a clean copy, settings kept in the settings folder, working files in
+    `.git/info/exclude`), the engine running the contract's `setup` commands before the checks,
+    and a GitHub release on a `v*` tag.
+  - Left: the AI proposing the setup, the demo in the installed app, macOS and Linux bundles,
+    signing, and a try on a clean Windows PC.
 - [ ] Phase 5: tests, clean-machine run, one real outside project

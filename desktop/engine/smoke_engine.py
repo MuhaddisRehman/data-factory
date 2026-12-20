@@ -6,6 +6,8 @@
 2. Opening a project there ends the engine with the restart code.
 3. Started again, the engine reopens that project and serves the control room.
 4. Closing its stdin, as the app does on quit, stops it.
+5. A Git project with no factory.yaml asks to be set up; setting it up proves its check on a clean
+   copy, keeps the settings outside the project and restarts onto it.
 
 Uses a throwaway settings folder and project, and needs only Git and Python's standard library.
 """
@@ -42,10 +44,13 @@ GIT_IDENTITY = {
 }
 
 
-def make_project(parent: Path) -> Path:
-    project = parent / "smoke-project"
+def make_project(parent: Path, name: str = "smoke-project", has_settings: bool = True) -> Path:
+    project = parent / name
     project.mkdir()
-    (project / "factory.yaml").write_text(FACTORY_YAML, encoding="utf-8")
+    if has_settings:
+        (project / "factory.yaml").write_text(FACTORY_YAML, encoding="utf-8")
+    else:
+        (project / "README.md").write_text("plain\n", encoding="utf-8")
     for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
         subprocess.run(["git", *args], cwd=project, check=True, env=os.environ | GIT_IDENTITY)
     return project
@@ -103,6 +108,23 @@ def main() -> None:
     if process.stdin:
         process.stdin.close()
     expect(process.wait(EXIT_SECONDS) == 0, "it stops when the app closes its input")
+
+    plain = make_project(scratch, "plain-project", has_settings=False)
+    process, address = start(engine, environment)
+    status, data = call(address, "POST", "/api/projects/open", {"path": str(plain)})
+    expect(status == 400 and json.loads(data).get("needs_setup") is True, "a plain repo asks for setup")
+    form = {"path": str(plain), "checks": "git --version"}
+    status, data = call(address, "POST", "/api/projects/setup", form)
+    expect(status == 200, f"it sets up the plain repo ({data[:300]!r})")
+    expect(process.wait(EXIT_SECONDS) == RESTART_EXIT_CODE, "it restarts onto the set-up repo")
+    expect(not (plain / "factory.yaml").exists(), "it adds no settings file to the project")
+
+    process, address = start(engine, environment)
+    status, data = call(address, "GET", "/api/state")
+    expect(json.loads(data).get("project") == plain.name, "it opens the set-up repo")
+    if process.stdin:
+        process.stdin.close()
+    expect(process.wait(EXIT_SECONDS) == 0, "it stops again")
 
 
 if __name__ == "__main__":

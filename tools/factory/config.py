@@ -1,7 +1,10 @@
 """Loads factory.yaml (shared, committed) merged with lanes.local.yaml (per person, gitignored)."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +29,9 @@ DEFAULT_CONTRACT: dict[str, Any] = {
     "error_markers": [],  # lines that mean a check failed even when it exits 0
 }
 RETIRED_PLACEHOLDER = "{python}"
+APP_FOLDER_NAME = "Handoff"
+HOME_VARIABLE = "HANDOFF_HOME"  # points the settings folder elsewhere, for tests or a portable copy
+SET_UP_FOLDER = "projects"  # under the settings folder: the settings of projects set up in the app
 
 
 class ContractError(ValueError):
@@ -42,8 +48,42 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def settings_folder() -> Path:
+    """Where Handoff keeps its own files: AppData on Windows, Application Support on macOS,
+    the XDG config folder elsewhere."""
+    override = os.environ.get(HOME_VARIABLE)
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        app_data = os.environ.get("APPDATA")
+        base = Path(app_data) if app_data else Path.home() / "AppData" / "Roaming"
+        return base / APP_FOLDER_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_FOLDER_NAME
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(config_home) if config_home else Path.home() / ".config"
+    return base / APP_FOLDER_NAME.lower()
+
+
+def set_up_settings_file(root: Path) -> Path:
+    """Where Handoff keeps the settings of a project that was set up in the app, so that nothing is
+    added to the project itself. One folder per project, named from its full path."""
+    key = os.path.normcase(str(root.resolve()))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return settings_folder() / SET_UP_FOLDER / digest / SHARED_FILE
+
+
+def settings_file(root: Path) -> Path | None:
+    """The project's settings: its factory.yaml, else the one Handoff keeps for it, else None."""
+    for candidate in (root / SHARED_FILE, set_up_settings_file(root)):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def load_config(root: Path = ROOT) -> dict[str, Any]:
-    shared = yaml.safe_load((root / SHARED_FILE).read_text(encoding="utf-8")) or {}
+    path = settings_file(root) or root / SHARED_FILE  # a missing file fails here, saying which
+    shared = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     local_path = root / LOCAL_FILE
     local = (yaml.safe_load(local_path.read_text(encoding="utf-8")) or {}) if local_path.exists() else {}
     # The contract defines how agents are graded, so a personal file may not change it.

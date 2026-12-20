@@ -8,7 +8,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -24,6 +23,7 @@ from tools.factory.app_ui.server import (  # noqa: E402
     NoProject,
     make_server,
 )
+from tools.factory.config import set_up_settings_file  # noqa: E402
 from tools.factory.projects import (  # noqa: E402
     MAX_RECENT,
     ProjectError,
@@ -35,46 +35,14 @@ from tools.factory.projects import (  # noqa: E402
     remember_project,
     settings_folder,
 )
+from tools.tests.support.projects import (  # noqa: E402
+    FACTORY_YAML,
+    WithSettingsFolder,
+    make_project,
+)
 
-FACTORY_YAML = """\
-queue: yaml
-yaml_queue_path: tickets.yaml
-contract:
-  checks:
-    - name: test
-      run: ["python", "-c", "print('ok')"]
-lanes: {}
-"""
-GIT_IDENTITY = {
-    "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@t",
-    "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@t",
-}
 ENGINE_START_SECONDS = 60
 ENGINE_EXIT_SECONDS = 30
-
-
-def make_project(parent: Path, name: str, factory_yaml: str | None = FACTORY_YAML) -> Path:
-    """A Git repository with one commit and, unless told otherwise, a usable factory.yaml."""
-    folder = parent / name
-    folder.mkdir(parents=True)
-    if factory_yaml is not None:
-        (folder / "factory.yaml").write_text(factory_yaml, encoding="utf-8")
-    (folder / "README.md").write_text("project\n", encoding="utf-8")
-    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
-        subprocess.run(["git", *args], cwd=folder, check=True, env=os.environ | GIT_IDENTITY)
-    return folder
-
-
-class WithSettingsFolder(unittest.TestCase):
-    """Each test gets its own empty settings folder and a scratch folder for projects."""
-
-    def setUp(self):
-        self.scratch = Path(tempfile.mkdtemp(prefix="handoff-projects-")).resolve()
-        patcher = mock.patch.dict(os.environ, {projects.HOME_VARIABLE: str(self.scratch / "home")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
 
 class SettingsFolder(unittest.TestCase):
@@ -141,13 +109,23 @@ class CheckingAFolder(WithSettingsFolder):
         with mock.patch.object(projects.shutil, "which", return_value=None):
             self.assert_refused(str(folder), "needs Git", projects.GIT_DOWNLOAD)
 
-    def test_refuses_a_project_without_a_contract(self):
+    def test_a_project_without_settings_needs_setting_up(self):
         folder = make_project(self.scratch, "shop", factory_yaml=None)
-        self.assert_refused(str(folder), "shop has no factory.yaml")
+        with self.assertRaises(projects.NeedsSetup) as caught:
+            check_project(str(folder))
+        self.assertEqual(caught.exception.folder, folder)
+        self.assertIn("isn't set up for Handoff yet", str(caught.exception))
+
+    def test_opens_a_project_with_settings_kept_by_handoff(self):
+        folder = make_project(self.scratch, "shop", factory_yaml=None)
+        kept = set_up_settings_file(folder)
+        kept.parent.mkdir(parents=True)
+        kept.write_text(FACTORY_YAML, encoding="utf-8")
+        self.assertEqual(check_project(str(folder)), folder)
 
     def test_passes_on_what_is_wrong_with_the_contract(self):
         folder = make_project(self.scratch, "shop", factory_yaml="stack:\n  source_dir: app\n")
-        self.assert_refused(str(folder), "can't be used", "`stack:` block")
+        self.assert_refused(str(folder), "factory.yaml for shop can't be used", "`stack:` block")
 
 
 class RecentProjects(WithSettingsFolder):

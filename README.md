@@ -106,10 +106,16 @@ workflow's artifacts. It installs Handoff for your user only, with no admin righ
 engine inside it, so you need Git and your AI tools but no Python, uv or terminal. The installer
 is not signed yet, so Windows SmartScreen warns on first open: choose **More info › Run anyway**.
 
-On first launch Handoff asks for a project folder: a Git repository with a `factory.yaml`. Paste
-its full path (Shift + right-click the folder › **Copy as path**). It reopens that project next
-time; to change it, click the project name in the top bar. Handoff keeps only its list of recent
-projects, in `%APPDATA%\Handoff`, and adds no files to your projects.
+On first launch Handoff asks for a project folder, a Git repository: press **Browse…** or paste
+its full path. A project with no `factory.yaml` is set up in the app: you give the commands that
+check it, one per line (and optionally what a fresh copy needs first, such as `npm ci`), Handoff
+runs them on a clean copy of the project and saves them only if they pass. Those settings and the
+list of recent projects live in `%APPDATA%\Handoff`, not in your project; Handoff's working files
+in the project (`tickets.yaml`, `.factory/`) go in the repository's local Git exclude list. It
+reopens the last project next time; to change it, click the project name in the top bar.
+
+Pushing a version tag such as `v0.1.0-alpha.1` publishes the installer as a GitHub release, with
+the notes in `docs/releases/<tag>.md`.
 
 ## Use it with your own subscriptions
 
