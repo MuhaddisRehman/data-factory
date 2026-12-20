@@ -10,6 +10,8 @@ ACTIVE = "in_progress"
 # Files that steer an AI agent in any project, whatever its language: no agent may edit them. The
 # project's contract adds its own `check_settings` (test and lint settings, the checks' own scripts).
 PROTECTED = [
+    "factory.yaml",  # the project's contract: the checks an agent is graded by
+    "lanes.local.yaml",
     "AGENTS.md",
     "CLAUDE.md",
     "GEMINI.md",
