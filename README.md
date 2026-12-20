@@ -99,6 +99,18 @@ This runs part 1, then opens **Handoff**, the data-factory app, in your browser 
 only, and every API call needs a token that is written into the page when it is served, so other
 websites cannot drive the factory through your browser.
 
+### The Windows app (test build)
+
+Every pull request builds a Windows installer, `handoff-windows-installer`, in the **desktop**
+workflow's artifacts. It installs Handoff for your user only, with no admin rights, and puts the
+engine inside it, so you need Git and your AI tools but no Python, uv or terminal. The installer
+is not signed yet, so Windows SmartScreen warns on first open: choose **More info › Run anyway**.
+
+On first launch Handoff asks for a project folder: a Git repository with a `factory.yaml`. Paste
+its full path (Shift + right-click the folder › **Copy as path**). It reopens that project next
+time; to change it, click the project name in the top bar. Handoff keeps only its list of recent
+projects, in `%APPDATA%\Handoff`, and adds no files to your projects.
+
 ## Use it with your own subscriptions
 
 **In the app (recommended).** Run `uv run data-factory app` once. The **Set up** page opens and

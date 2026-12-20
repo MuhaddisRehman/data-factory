@@ -1,0 +1,109 @@
+"""Checks a built engine the way the installed app uses it, with no repository to fall back on.
+
+    python desktop/engine/smoke_engine.py PATH_TO_ENGINE
+
+1. With no project remembered, the engine serves the "Open a project" page.
+2. Opening a project there ends the engine with the restart code.
+3. Started again, the engine reopens that project and serves the control room.
+4. Closing its stdin, as the app does on quit, stops it.
+
+Uses a throwaway settings folder and project, and needs only Git and Python's standard library.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+HANDSHAKE_PREFIX = "WORKSHOP-ENGINE "
+RESTART_EXIT_CODE = 75
+EXIT_SECONDS = 30
+REQUEST_SECONDS = 60
+FACTORY_YAML = """\
+queue: yaml
+yaml_queue_path: tickets.yaml
+contract:
+  checks:
+    - name: test
+      run: ["python", "-c", "print('ok')"]
+lanes: {}
+"""
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "smoke",
+    "GIT_AUTHOR_EMAIL": "smoke@localhost",
+    "GIT_COMMITTER_NAME": "smoke",
+    "GIT_COMMITTER_EMAIL": "smoke@localhost",
+}
+
+
+def make_project(parent: Path) -> Path:
+    project = parent / "smoke-project"
+    project.mkdir()
+    (project / "factory.yaml").write_text(FACTORY_YAML, encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
+        subprocess.run(["git", *args], cwd=project, check=True, env=os.environ | GIT_IDENTITY)
+    return project
+
+
+def start(engine: str, environment: dict[str, str]) -> tuple[subprocess.Popen[str], dict[str, Any]]:
+    process = subprocess.Popen(
+        [engine, "serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=environment,
+    )
+    line = process.stdout.readline() if process.stdout else ""
+    if not line.startswith(HANDSHAKE_PREFIX):
+        process.kill()
+        raise SystemExit(f"no handshake: {line!r}")
+    return process, json.loads(line[len(HANDSHAKE_PREFIX) :])
+
+
+def call(address: dict[str, Any], method: str, path: str, body: Any = None) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", address["port"], timeout=REQUEST_SECONDS)
+    headers = {"X-DF-Token": address["token"], "Content-Type": "application/json"}
+    connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+    response = connection.getresponse()
+    data = response.read()
+    connection.close()
+    return response.status, data
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"FAILED: {message}")
+    print(f"ok: {message}")
+
+
+def main() -> None:
+    engine = str(Path(sys.argv[1]).resolve())
+    scratch = Path(tempfile.mkdtemp(prefix="handoff-smoke-"))
+    project = make_project(scratch)
+    environment = os.environ | {"HANDOFF_HOME": str(scratch / "home"), "PYTHONUNBUFFERED": "1"}
+
+    process, address = start(engine, environment)
+    status, page = call(address, "GET", "/")
+    expect(status == 200 and b"Open a project" in page, "with no project it asks for one")
+    status, data = call(address, "POST", "/api/projects/open", {"path": str(project)})
+    expect(status == 200, f"it accepts the project ({data[:200]!r})")
+    expect(process.wait(EXIT_SECONDS) == RESTART_EXIT_CODE, "it restarts onto the project")
+
+    process, address = start(engine, environment)
+    status, data = call(address, "GET", "/api/state")
+    expect(json.loads(data).get("project") == project.name, "started again, it reopens the project")
+    status, page = call(address, "GET", "/")
+    expect(status == 200 and b"Control room" in page, "it serves the control room")
+    if process.stdin:
+        process.stdin.close()
+    expect(process.wait(EXIT_SECONDS) == 0, "it stops when the app closes its input")
+
+
+if __name__ == "__main__":
+    main()
