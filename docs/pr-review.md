@@ -46,8 +46,7 @@ No comments or approvals are posted to GitHub.
 
 ## Optional staging merges
 
-The [security workflow](workflows/security.yml) must be active at
-`.github/workflows/security.yml` before merges can succeed. It checks PRs to
+The [security workflow](../.github/workflows/security.yml) checks PRs to
 `staging` and `main` with Gitleaks over the PR commits, Bandit for medium
 or higher severity and high confidence findings, Ruff S rules for the app,
 and pip-audit for locked runtime dependencies. It uses read-only repository

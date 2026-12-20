@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 import pytest
 
-from analytics import pr_review
+# Loaded this way, not by an import statement: the factory's self-tests copy tests/ into a project
+# without analytics/, where ruff would re-sort an import and the module could not be collected.
+pr_review = pytest.importorskip("analytics.pr_review")
 
 PATCH = "diff --git a/app/example.py b/app/example.py\n+return True"
 PASS = '{"verdict":"pass","findings":[]}'
@@ -167,7 +169,7 @@ def test_merge_holds_outdated_branch(tmp_path: Path, status: str) -> None:
 def test_security_workflow_matches_required_job() -> None:
     import yaml
 
-    workflow = Path(__file__).resolve().parents[1] / "docs/workflows/security.yml"
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/security.yml"
     config = yaml.load(workflow.read_text(encoding="utf8"), Loader=yaml.BaseLoader)
     assert config["name"] == "security"
     assert config["jobs"]["scan"]["name"] == pr_review.SECURITY_JOB
