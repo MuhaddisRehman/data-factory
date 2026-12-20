@@ -84,11 +84,11 @@ def review_board() -> None:
     updated = datetime.fromtimestamp(report.stat().st_mtime, UTC)
     st.caption(f"Local snapshot from {updated:%Y-%m-%d %H:%M UTC}. Verify the commit before merging.")
     rows = read_reviews(ROOT)
-    ready = sum(row["verdict"] == "pass" for row in rows)
-    st.subheader(f"{len(rows) - ready} need attention · {ready} ready")
-    show_all = st.checkbox("Include passing reviews")
+    ready = sum(row["verdict"] in ("pass", "merged") for row in rows)
+    st.subheader(f"{len(rows) - ready} need attention · {ready} ready or merged")
+    show_all = st.checkbox("Include passing and merged reviews")
     for row in rows:
-        if row["verdict"] == "pass" and not show_all:
+        if row["verdict"] in ("pass", "merged") and not show_all:
             continue
         with st.container(border=True):
             st.text(f'#{row["number"]}  {row["verdict"].upper()}  {row["head"][:10]}')

@@ -4,8 +4,8 @@ Use a trusted checkout with GitHub CLI signed in to the repository. Review from
 the base branch. Never launch the reviewer from a contributor's checkout.
 
 The reviewer reads PR metadata and patches through GitHub CLI. It does not check
-out PR branches, install their dependencies, run their tests locally, or merge.
-It uses the CI results reported by GitHub. A recommendation is advisory.
+out PR branches, install their dependencies, or run their tests locally.
+It uses the CI results reported by GitHub. Reviews are advisory by default.
 Keep release decisions and changes to factory controls under human review.
 
 ## Triage
@@ -43,3 +43,34 @@ In another terminal run `data-factory dashboard` and select **PR reviews**.
 The dashboard reads the latest local snapshot from `.factory/reviews.json`.
 Changes and holds appear first. Passing reviews are hidden by default.
 No comments or approvals are posted to GitHub.
+
+## Optional staging merges
+
+The [security workflow](workflows/security.yml) must be active at
+`.github/workflows/security.yml` before merges can succeed. It checks PRs to
+`staging` and `main` with Gitleaks over the PR commits, Bandit for medium
+or higher severity and high confidence findings, Ruff S rules for the app,
+and pip-audit for locked runtime dependencies. It uses read-only repository
+permissions and consumes Actions minutes.
+
+Only enable this on a trusted repository where you control who can label
+PRs and push factory branches. Create the `auto-merge` label and apply it
+to eligible PRs. This command **can merge code** with your GitHub account.
+
+```sh
+python -m analytics.pr_review --run --watch --auto-merge
+```
+
+The watcher requires an independent pass, acceptance criteria, a clean
+same-repository factory PR into staging, no outstanding change requests,
+successful Linux and Windows gates, the completed PR security job and all
+other reported checks green. It allows at most 200 added plus deleted lines
+in Python files under app/ and Markdown under docs/. Other changes stay
+with a person. The branch must include the current staging commit.
+
+The watcher checks the PR again immediately before requesting a squash
+merge pinned to the reviewed head. GitHub can still change the base, labels
+or check state between that read and the merge. Use branch protection where
+available. These local checks do not restrict other users or manual merges.
+Stop the watcher to disable future attempts. Use `--retry` after resolving
+a hold if the PR snapshot has not changed.

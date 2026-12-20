@@ -1,9 +1,10 @@
-"""Local, advisory review queue. No checkout or execution of PR code."""
+"""Local review queue with opt-in staging merges. No checkout or execution of PR code."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -16,7 +17,11 @@ MAX_INPUT = 90_000
 MAX_FINDING = 500
 TIMEOUT = 300
 POLL_SECONDS = 180
+SECURITY_JOB = "PR security"
+MAX_MERGE_LINES = 200
+FACTORY_BRANCH = re.compile(r"agent/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+-(impl|tests)")
 FIELDS = (
+    "labels,reviewDecision,mergeStateStatus,latestReviews,"
     "number,title,body,headRefName,headRefOid,baseRefName,baseRefOid,"
     "files,changedFiles,statusCheckRollup,isDraft,isCrossRepository,state,mergeable"
 )
@@ -133,7 +138,61 @@ def read_reviews(root: Path) -> list[dict]:
         return []
 
 
-def queue(root: Path, is_dry_run: bool, fallback: str, should_retry: bool) -> None:
+def merge_blocker(pr: dict) -> str:
+    """Apply stricter rules than advisory review before writing to GitHub."""
+    if reason := readiness(pr):
+        return reason
+    if pr["baseRefName"] != "staging" or not FACTORY_BRANCH.fullmatch(pr["headRefName"]):
+        return "Only factory branches targeting staging are eligible"
+    if "auto-merge" not in {label["name"] for label in pr["labels"]}:
+        return "Missing auto-merge label"
+    if pr["mergeStateStatus"] != "CLEAN" or pr["reviewDecision"] not in ("", None, "APPROVED"):
+        return "Merge blocked or review outstanding"
+    if any(item["state"] == "CHANGES_REQUESTED" for item in pr["latestReviews"]):
+        return "Reviewer requested changes"
+    required = {("gates", f"gates ({system}-latest)") for system in ("ubuntu", "windows")}
+    required.add(("security", SECURITY_JOB))
+    passed = {
+        (check.get("workflowName"), check.get("name"))
+        for check in pr["statusCheckRollup"]
+        if check.get("conclusion") == "SUCCESS" and check.get("status") == "COMPLETED"
+    }
+    if not required <= passed:
+        return "Missing completed gates or security scan"
+    if sum(item["additions"] + item["deletions"] for item in pr["files"]) > MAX_MERGE_LINES:
+        return "Large change needs human review"
+    for item in pr["files"]:
+        path = item["path"]
+        if not re.fullmatch(r"(app/[\w/-]+\.py|docs/[\w/-]+\.md)", path):
+            return "Only application Python and Markdown documentation are eligible"
+    return ""
+
+
+def merge_reviewed(root: Path, pr: dict) -> None:
+    """Require the reviewed base in the branch history and pin the merge to the head."""
+    comparison = f"{pr['baseRefOid']}...{pr['headRefOid']}"
+    status = run(
+        ["gh", "api", "repos/{owner}/{repo}/compare/" + comparison, "--jq", ".status"], root
+    )
+    if status.strip() != "ahead" or snapshot(root, pr["number"]) != pr:
+        raise ValueError("Outdated review")
+    run(
+        [
+            "gh",
+            "pr",
+            "merge",
+            str(pr["number"]),
+            "--squash",
+            "--match-head-commit",
+            pr["headRefOid"],
+        ],
+        root,
+    )
+
+
+def queue(
+    root: Path, is_dry_run: bool, fallback: str, should_retry: bool, can_merge: bool = False
+) -> None:
     pulls = json.loads(
         run(["gh", "pr", "list", "--limit", "1000", "--json", "number,baseRefName"], root)
     )
@@ -154,7 +213,9 @@ def queue(root: Path, is_dry_run: bool, fallback: str, should_retry: bool) -> No
                 author=author, reviewer=reviewer, head=pr["headRefOid"], base=pr["baseRefOid"]
             )
             old = previous.get(number, {})
-            fingerprint = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
+            fingerprint = hashlib.sha256(
+                json.dumps([pr, can_merge], sort_keys=True).encode()
+            ).hexdigest()
             if readiness(pr):
                 row["findings"] = [readiness(pr)]
             elif is_dry_run or not reviewer:
@@ -176,7 +237,14 @@ def queue(root: Path, is_dry_run: bool, fallback: str, should_retry: bool) -> No
                     fingerprint=fingerprint,
                     seconds=round(time.monotonic() - start, 1),
                 )
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+                if can_merge and result.verdict == "pass":
+                    if reason := merge_blocker(pr):
+                        row.update(verdict="hold", findings=[reason])
+                    else:
+                        merge_reviewed(root, pr)
+                        row.update(verdict="merged")
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+            row["verdict"] = "hold"
             row["findings"] = [f"Review unavailable ({type(error).__name__})"]
         rows.append(row)
         if is_dry_run or row != previous.get(number):
@@ -200,10 +268,17 @@ def main() -> None:
     parser.add_argument("--watch", action="store_true", help="poll GitHub until interrupted")
     parser.add_argument("--fallback", choices=REVIEWERS, default="", help="review non-factory PRs")
     parser.add_argument("--retry", action="store_true", help="ignore cached assessments once")
+    parser.add_argument(
+        "--auto-merge",
+        action="store_true",
+        help="squash eligible auto-merge labeled PRs into staging",
+    )
     options = parser.parse_args()
+    if options.auto_merge and not options.run:
+        parser.error("--auto-merge requires --run")
     while True:
         try:
-            queue(Path.cwd(), not options.run, options.fallback, options.retry)
+            queue(Path.cwd(), not options.run, options.fallback, options.retry, options.auto_merge)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             if not options.watch:
                 raise SystemExit(f"Queue unavailable: {type(error).__name__}") from error
