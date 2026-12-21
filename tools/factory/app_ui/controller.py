@@ -31,6 +31,7 @@ from ..engine import (
 )
 from ..model import ACTIVE, Ticket, blockers, eligible_lanes, lane_may_take
 from ..queues import YamlQueue, make_queue
+from ..try_it import TryRunner
 from ..routing import LaneRecord, expected_cost_per_success, lane_records
 from ..setup import (
     SetupJobs,
@@ -84,6 +85,13 @@ class Controller:
         self._tools_checked_at = 0.0
         self._is_checking_tools = False
         self.started_at = 0.0
+        self.trial = TryRunner(self.root, {} if is_demo else self._contract_or_empty())
+
+    def _contract_or_empty(self) -> dict[str, Any]:
+        try:
+            return project_contract(self.config)
+        except Exception:  # a broken contract is reported where the checks run; Try just stays off
+            return {}
 
     # ------------------------------------------------------------------ log
     def log(self, line: str) -> None:
@@ -235,6 +243,7 @@ class Controller:
     def close(self) -> None:
         """Ends everything Handoff started: no agent keeps working, or spending, without it."""
         self.stop_now()
+        self.trial.close()  # a project the person was trying stops with Handoff, or on switching
         self.setup_jobs.close()
         if self.thread:
             self.thread.join(CLOSE_WAIT_SECONDS)
@@ -442,6 +451,7 @@ class Controller:
             "board": self.board(),
             "log": list(self.log_lines),
             "setup_jobs": self.setup_jobs.view(),
+            "try": self.trial.view(),
             "templates": [template["name"] for template in TEMPLATES],
             "max_attempts": int(self.config.get("max_attempts", 2)),
         }

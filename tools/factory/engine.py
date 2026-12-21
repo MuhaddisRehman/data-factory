@@ -75,8 +75,8 @@ NOTHING, SAVED, SAVED_WITHOUT_HOOKS, NOT_SAVED = "nothing", "saved", "saved with
 LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file first), following AGENTS.md."
 
 
-_running: dict[subprocess.Popen, Path] = {}  # agents and checks at work now, and their folders
 LOCAL_APPROVAL_PREFIX = "Added to"  # what a ticket approved on this computer says it was
+_running: dict[subprocess.Popen, Path] = {}  # agents and checks at work now, and their folders
 _running_lock = threading.Lock()
 
 

@@ -287,7 +287,7 @@ kbd {
   color: var(--text);
   overflow-wrap: anywhere;
 }
-#project-details::backdrop { background: rgb(0 0 0 / 40%); }
+#project-details::backdrop, #try-dialog::backdrop { background: rgb(0 0 0 / 40%); }
 #project-details form { float: right; }
 #project-details summary { cursor: pointer; color: var(--info); }
 #project-details p { margin: 14px 0; }
@@ -1597,3 +1597,13 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
 .new-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .start-new-link { display: inline-block; margin-top: 10px; text-decoration: none; }
 .set-up-hint { white-space: pre-wrap; }
+
+/* Try it (try.js) */
+#try-dialog { width: min(720px, 92vw); border: 1px solid var(--border); border-radius: 14px;
+  padding: 20px; background: var(--surface); color: var(--text); overflow-wrap: anywhere; }
+#try-dialog form { float: right; }
+#try-dialog h2 { margin: 0 0 8px; font-size: 18px; }
+.try-output { max-height: 50vh; overflow: auto; white-space: pre-wrap; font-size: 12px; margin: 10px 0;
+  padding: 10px; border-radius: 6px; background: var(--bg, transparent); border: 1px solid var(--border); }
+.try-output[hidden] { display: none; }
+.try-actions { display: flex; gap: 8px; flex-wrap: wrap; }

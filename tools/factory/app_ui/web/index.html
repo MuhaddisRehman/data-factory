@@ -54,6 +54,19 @@
       <p>The new project opens in a separate Live session. This session keeps running.</p>
     </details>
   </dialog>
+  <dialog id="try-dialog" aria-labelledby="try-title">
+    <form method="dialog"><button class="button">Close</button></form>
+    <h2 id="try-title">Try it</h2>
+    <p class="try-command">Runs <code id="try-command"></code> in your project folder.</p>
+    <p class="field-hint" id="try-message" role="status" aria-live="polite"></p>
+    <pre class="try-output" id="try-output" hidden></pre>
+    <div class="try-actions">
+      <button type="button" class="button primary" id="try-run">Run it</button>
+      <button type="button" class="button" id="try-stop" hidden>Stop</button>
+    </div>
+    <p class="field-hint">Closing this window leaves it running. Stop ends it, and so do switching projects and closing Handoff.
+      The first run, and the first after a change, sets the project up first, which can take a few minutes.</p>
+  </dialog>
 
   <nav class="view-switch app-only" role="tablist" aria-label="Views">
     <button type="button" role="tab" class="view-tab" data-view="control" aria-selected="true" aria-controls="view-control">Control room</button>
@@ -65,6 +78,8 @@
     <span class="run-pill app-only" id="run-pill" data-status="stopped">
       <span class="run-dot" aria-hidden="true"></span><span id="run-label">Stopped</span>
     </span>
+    <button type="button" class="button app-only" id="try-it" hidden
+      title="Runs your project on this computer so you can use it">Try it</button>
     <button type="button" class="button primary app-only" id="start">
       <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
       Start
@@ -400,6 +415,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="projects.js"></script>
 <script src="setup.js"></script>
+<script src="try.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

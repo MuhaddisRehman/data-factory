@@ -318,6 +318,8 @@ def make_server(
                         bool(body["is_pushing"])
                     ),
                     "/api/setup/shortcut": lambda: controller.add_shortcut(),
+                    "/api/try/start": lambda: controller.trial.start(),
+                    "/api/try/stop": lambda: controller.trial.stop(),
                     "/api/tickets/add": lambda: controller.add_ticket(body),
                     "/api/tickets/retry": lambda: controller.retry(str(body["key"])),
                     "/api/tickets/approve": lambda: controller.approve(str(body["key"])),

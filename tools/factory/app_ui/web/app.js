@@ -441,12 +441,17 @@ function ticketCard(ticket) {
         <p class="ticket-summary">${esc(ticket.summary)}</p>
         <div class="tags">${tags}</div>
         ${blocked.length ? `<ul class="blocked">${blocked.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
-        ${ticket.published ? `<p class="ticket-note">Approved. ${/^https:\/\//.test(ticket.published)
+        ${ticket.published ? `<p class="ticket-note">Approved. ${ticket.is_added_locally
+            ? `${esc(ticket.published)}. Open your project folder to see it.`
+            : /^https:\/\//.test(ticket.published)
             ? `<a href="${esc(ticket.published)}" target="_blank" rel="noreferrer">Open the pull request</a>`
             : `Sent as ${esc(ticket.published)}; open its pull request on GitHub.`}</p>` : ""}
         ${ticket.note && !ticket.published ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
-        ${ticket.can_approve ? `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
-            title="Uploads this change and opens a pull request">Approve and send to GitHub</button>` : ""}
+        ${ticket.can_approve ? (ticket.approves_locally
+            ? `<button type="button" class="button small primary" data-approve="${esc(ticket.key)}"
+            title="Adds exactly the checked change to your project on this computer. Nothing is uploaded.">Approve: add to my project</button>`
+            : `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
+            title="Uploads this change and opens a pull request">Approve and send to GitHub</button>`) : ""}
         ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">Put back in the queue</button>` : ""}
     </article>`;
 }
@@ -1010,6 +1015,7 @@ async function refresh() {
     renderLog(data.log);
     renderLanding(data);
     updateSetup(data);
+    updateTry(data);
     fillSelect($("#nt-template"), data.templates);
     // Only AIs that are on and can work are offered for drafting.
     fillSelect($("#nt-lane"), data.lanes.filter(isUsable).map(lane => lane.name));
@@ -1136,6 +1142,7 @@ function start() {
     if (/Mac|iPhone|iPad/.test(navigator.platform || "")) $("#nt-draft-kbd").textContent = "⌘ ↵";
     bindEvents();
     bindSetup();
+    bindTry();
     syncTestFiles();
     showActivity("moments");
     showView(initialView());
