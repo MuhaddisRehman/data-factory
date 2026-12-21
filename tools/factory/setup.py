@@ -76,9 +76,12 @@ lanes:
 """
 
 
-# The vendors' own installers, word for word from their install pages (checked 2026-12-21). They are
-# fixed here and reviewed like code: a request only names an AI, and a model never writes one. None
-# asks for administrator rights; each installs for this user only.
+# The vendors' own installers, from their install pages (checked again 2026-12-21: Claude Code's
+# setup page, Codex's README, Antigravity's install and getting-started pages). They are fixed here and
+# reviewed like code: a request only names an AI, and a model never writes one. None asks for
+# administrator rights; each installs for this user only. Antigravity documents its Windows installer
+# as "download install.ps1, then run it with -File"; piping it to iex runs the same script with no
+# flags, which is not tried on Windows yet (see reports/Handoff onboarding continuation.md).
 POSIX_SHELL = "bash"
 WINDOWS_SHELL = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command")
 
