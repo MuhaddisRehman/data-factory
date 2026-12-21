@@ -76,6 +76,7 @@ class SavingWorkCase(unittest.TestCase):
             "lanes": {lane: {"enabled": True, "takes": ["medium"], "limit_patterns": ["usage limit"],
                              "command": [sys.executable, "-c", script]}},
         } | config
+        self.settings = settings  # what an app opened on this project afterwards uses
         return Dispatcher(settings, self.queue, log=self.log.append, claim_jitter=0).step(lane)
 
     def files_on(self, branch: str) -> list[str]:

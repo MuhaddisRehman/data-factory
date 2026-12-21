@@ -20,6 +20,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from . import approval
 from .checks import fix_commands, run_all, test_command
 from .config import enabled_lanes, project_contract
 from .model import (
@@ -271,6 +272,8 @@ class Dispatcher:
         self.lanes = enabled_lanes(config)
         self.contract = project_contract(config)  # fails here, before any ticket, if it is wrong
         self.checked_commits: dict[str, str] = {}  # branch -> the exact commit whose checks passed
+        self.check_reports: dict[str, str] = {}  # branch -> what each check said about that commit
+        self.checked_against: dict[str, str] = {}  # branch -> where main was when it was checked
         self.runner = runner
         self._log = log
         self._log_lock = threading.Lock()
@@ -788,9 +791,12 @@ class Dispatcher:
             self.log(label, f"{ticket.key} attempt {attempt}: gates failed: it edited protected files")
             return GATES_FAILED, "[protect] FAILED: undo these edits\n" + "\n".join(problems)
         commit = self._head(path)
+        main_then = self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{self.main}"], self.root)[1].strip()
         code, out = self._run_checks_on(commit, path)
         if code == 0:
             self.checked_commits[branch] = commit
+            self.check_reports[branch] = out
+            self.checked_against[branch] = main_then
             self.log(label, f"{ticket.key} attempt {attempt}: gates passed")
             return "", ""
         why = gate_failure_summary(out)
@@ -858,6 +864,8 @@ class Dispatcher:
                   covered: Ticket | None, tickets: list[Ticket], resume_branch: str = "",
                   label: str = "", problem: str = GATES_FAILED, save_note: str = "") -> str:
         label = label or lane_name
+        if outcome != "passed":
+            approval.forget(self.root, ticket.key)  # an earlier check of this ticket no longer counts
         if outcome in CUT_SHORT:
             why = {QUOTA: f"{lane_name} {LIMIT_HIT}", STOPPED: f"You stopped {lane_name}",
                    UNAVAILABLE: f"{lane_name} {self.unavailable.get(lane_name, 'could not start')}"}[outcome]
@@ -881,10 +889,20 @@ class Dispatcher:
         code, out = self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], self.root)
         tip = out.strip() if code == 0 else ""
         checked = self.checked_commits.pop(branch, "")
-        # only the commit the checks saw is ready; if the branch moved since, approving it is refused
-        ticket.branch, ticket.ready_commit = branch, checked or tip
+        report = self.check_reports.pop(branch, "")
+        main_then = self.checked_against.pop(branch, "")
+        # Only the commit the checks saw is ready. Work never checked here gets no record, so it cannot
+        # be approved until it is checked again.
+        ticket.branch, ticket.ready_commit = branch, checked
+        if checked and tip == checked:
+            approval.save(self.root, approval.Verification(
+                ticket=ticket.key, branch=branch, candidate=checked, target=self.main, target_commit=main_then,
+                contract=approval.contract_fingerprint(self.contract), checks=approval.check_results(report),
+                checked_at=now_iso(), covers=covered.key if covered else ""))
+        else:
+            approval.forget(self.root, ticket.key)
         published = ""
-        pr_note = "Ready. Nothing has left this computer" + ("; approve it to send it." if self.has_remote else ".")
+        pr_note = f"Ready. Nothing has left this computer; approve it to merge it into {self.main}."
         if self.is_sharing_early:
             try:
                 published = self.publish(ticket, covered)
@@ -892,7 +910,7 @@ class Dispatcher:
             except RuntimeError as exc:
                 pr_note = f"Ready, but not sent: {exc}"
         self.queue.release(ticket, "review", note=pr_note, branch=branch, resume_branch="",
-                           **({"ready_commit": ticket.ready_commit} if ticket.ready_commit else {}),
+                           ready_commit=ticket.ready_commit,
                            **({"published": published} if published else {}))
         if covered:
             if covered.built_lane == lane_name:  # allowed when no other AI could; the person should know
