@@ -1579,4 +1579,21 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
 .set-up-project .field { width: 100%; }
 .set-up-project h2 { font-size: 18px; margin: 0; }
 .set-up-project textarea { width: 100%; font-family: var(--font-mono, monospace); }
+.show-new-project { justify-self: start; }
+.new-project { display: grid; gap: 14px; margin-top: 8px; }
+.new-project[hidden], .new-progress[hidden], .new-project form[hidden] { display: none; }
+.new-project h2 { font-size: 18px; margin: 0; }
+.new-project-form, .new-proposal, .new-identity { display: grid; gap: 12px; justify-items: start; }
+.new-project .field { width: 100%; }
+.new-project textarea { width: 100%; font-family: var(--font-mono, monospace); }
+.new-progress { display: grid; gap: 12px; }
+.new-progress h3 { margin: 0; }
+.new-program-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.new-program-list .found { color: var(--good); }
+.new-program-list .missing { color: var(--bad); font-weight: 550; }
+.new-output { max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px;
+  padding: 10px; border-radius: 6px; background: var(--bad-bg); margin: 0; }
+.new-output[hidden], .new-summary[hidden], .new-programs[hidden] { display: none; }
+.new-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.start-new-link { display: inline-block; margin-top: 10px; text-decoration: none; }
 .set-up-hint { white-space: pre-wrap; }

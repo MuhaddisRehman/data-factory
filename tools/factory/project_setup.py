@@ -32,6 +32,7 @@ SHELL_OPERATORS = {"&&", "||", "|", ";", ">", ">>", "<", "&"}
 MAX_CHECK_NAME = 40
 OUTPUT_TAIL_CHARACTERS = 1200
 LOCAL_FILES = ("tickets.yaml", ".factory/", "lanes.local.yaml")  # Handoff's working files
+HANDOFF_SETTINGS_FILES = ("factory.yaml", "lanes.local.yaml")  # read before Handoff's own copy
 EXCLUDE_HEADER = "# Handoff's working files (added by Handoff, local to this computer)"
 
 
@@ -95,7 +96,11 @@ def build_settings(folder: Path, answers: SetupAnswers) -> dict[str, Any]:
             for index, run in enumerate(checks)
         ],
         "tests": parse_patterns(answers.tests),
-        "check_settings": parse_patterns(answers.check_settings),
+        # Handoff's own settings files are always protected: a ticket that added one would
+        # replace the settings kept outside the project.
+        "check_settings": list(
+            dict.fromkeys([*parse_patterns(answers.check_settings), *HANDOFF_SETTINGS_FILES])
+        ),
     }
     settings = {
         "contract": contract,
@@ -190,9 +195,14 @@ def set_up_project(text: str, answers: SetupAnswers) -> Path:
         raise ProjectError(f"{folder.name} is already set up. Open it instead.")
     settings = build_settings(folder, answers)
     prove_checks(folder, project_contract(settings))
+    save_settings(folder, settings)
+    exclude_working_files(folder)
+    return folder
+
+
+def save_settings(folder: Path, settings: dict[str, Any]) -> None:
+    """Writes the project's settings into Handoff's own settings folder, never into the project."""
     target = set_up_settings_file(folder)
     target.parent.mkdir(parents=True, exist_ok=True)
     header = f"# Handoff's settings for {folder}. Edit them here; nothing is kept in the project.\n"
     target.write_text(header + yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
-    exclude_working_files(folder)
-    return folder

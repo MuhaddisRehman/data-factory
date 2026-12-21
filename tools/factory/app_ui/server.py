@@ -30,7 +30,9 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
+from ..new_project import ai_choices
 from ..projects import NeedsSetup, ProjectError, ProjectSwitcher
+from ..setup import SetupJobs, first_run_config
 from .controller import Controller
 from .stream import CLOSED, EventHub
 
@@ -43,6 +45,7 @@ DESKTOP_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri
 HANDSHAKE_PREFIX = "WORKSHOP-ENGINE "  # the desktop shell looks for this line on stdout
 RESTART_EXIT_CODE = 75  # "start me again": another project was opened (engine.rs knows it too)
 OPEN_PROJECT_PAGE = "open.html"
+NEW_PROJECT_ROUTE = "/api/projects/new"
 STREAM_WAIT_SECONDS = 1.0  # how long a stream waits for news before checking again
 KEEPALIVE_SECONDS = 15.0
 SHUTDOWN_WAIT_SECONDS = 10.0  # how long the factory may take to stop before the engine exits
@@ -57,17 +60,44 @@ SECURITY_POLICY = (
 )
 
 
+FIRST_RUN_POSTS = (  # the only actions there are before a project is open: setting up the AIs
+    "/api/setup/install",
+    "/api/setup/sign-in",
+    "/api/setup/code",
+    "/api/setup/cancel",
+    "/api/setup/test",
+)
+
+
 class NoProject:
-    """Stands in for the controller until a project is open: nothing runs, nothing to show."""
+    """Stands in for the controller until a project is open. Nothing runs, but the AIs can be
+    installed, signed in and tested, so a new person can get ready before they have a project."""
 
     is_running = False
     thread = None
 
+    def __init__(self) -> None:
+        self._setup_jobs: SetupJobs | None = None
+
+    @property
+    def setup_jobs(self) -> SetupJobs:
+        if self._setup_jobs is None:
+            self._setup_jobs = SetupJobs(first_run_config())
+        return self._setup_jobs
+
     def state(self) -> dict[str, Any]:
-        return {"needs_project": True, "is_running": False, "log": []}
+        jobs = self._setup_jobs.view() if self._setup_jobs else {}
+        return {"needs_project": True, "is_running": False, "log": [], "setup_jobs": jobs}
+
+    def setup(self) -> dict[str, Any]:
+        return {"tools": ai_choices()}
+
+    def history(self) -> dict[str, Any]:
+        return {"lanes": [], "scorecard": [], "runs": []}
 
     def close(self) -> None:
-        pass
+        if self._setup_jobs:
+            self._setup_jobs.close()
 
 
 class EngineServer(ThreadingHTTPServer):
@@ -234,16 +264,15 @@ def make_server(
             if route == "/api/projects":
                 self._json(projects.view() if projects else {"can_switch": False})
                 return
-            views = {
-                "/api/state": controller.state,
-                "/api/history": controller.history,
-                "/api/setup": controller.setup,
-            }
+            if route == NEW_PROJECT_ROUTE:
+                self._new_project("choices")
+                return
+            views = {"/api/state": "state", "/api/history": "history", "/api/setup": "setup"}
             if route not in views:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
-            try:
-                self._json(views[route]())
+            try:  # looked up only now: a stand-in has only some of them
+                self._json(getattr(controller, views[route])())
             except Exception as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
@@ -261,6 +290,12 @@ def make_server(
                 return
             if route == "/api/projects/browse":
                 self._browse()
+                return
+            if route.startswith(NEW_PROJECT_ROUTE + "/"):
+                self._new_project(route.removeprefix(NEW_PROJECT_ROUTE + "/"))
+                return
+            if isinstance(controller, NoProject) and route not in FIRST_RUN_POSTS:
+                self._json({"error": "Open a project first."}, HTTPStatus.CONFLICT)
                 return
             try:
                 body = self._body()
@@ -318,6 +353,38 @@ def make_server(
             self.server.exit_code = RESTART_EXIT_CODE  # type: ignore[attr-defined]
             self._json({"ok": True, "result": result})
             self.server.request_shutdown()  # type: ignore[attr-defined]
+
+        def _new_project(self, step: str) -> None:
+            """Starting a new project (see new_project.py). Opening it afterwards goes through
+            /api/projects/open like any other project, so the busy check stays in one place."""
+            if projects is None:
+                self._json({"error": "This window can't start projects."}, HTTPStatus.NOT_FOUND)
+                return
+            try:
+                body = self._body() if step != "choices" else {}
+                starts = projects.new_projects
+                steps = {
+                    "choices": starts.choices,
+                    "browse": projects.browse_parent,
+                    "refresh": starts.refresh,
+                    "start": lambda: starts.begin(
+                        str(body.get("parent", "")),
+                        str(body.get("name", "")),
+                        str(body.get("idea", "")),
+                        str(body.get("ai", "")),
+                        body.get("should_use_ai", True) is not False,
+                    ),
+                    "status": lambda: starts.view(str(body.get("id", ""))),
+                    "act": lambda: starts.act(
+                        str(body.get("id", "")), str(body.get("action", "")), body
+                    ),
+                }
+                if step not in steps:
+                    self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._json({"ok": True, "result": steps[step]()})
+            except (ProjectError, ValueError) as error:
+                self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
         def _browse(self) -> None:
             if projects is None:

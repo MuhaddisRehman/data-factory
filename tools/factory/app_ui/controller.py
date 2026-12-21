@@ -470,8 +470,11 @@ class Controller:
         self.note("", f"{key} put back in the queue")
 
     def _can_approve(self, ticket: Ticket) -> bool:
-        if ticket.status != "review" or not ticket.ready_commit or ticket.published:
-            return False
+        """Finished, checked work that no one has approved yet. Approving sends it to GitHub when
+        the project has a remote, else adds it to the project on this computer."""
+        return ticket.status == "review" and bool(ticket.ready_commit) and not ticket.published
+
+    def _has_remote(self) -> bool:
         remote = str(self.config.get("remote", "origin"))
         if remote not in self._remote_found:  # the board is read every second; ask git once
             code, _ = run_cmd(["git", "remote", "get-url", remote], self.root, 30)
@@ -479,7 +482,8 @@ class Controller:
         return self._remote_found[remote]
 
     def approve(self, key: str) -> str:
-        """A person approved this ticket: only now is its branch pushed and a pull request opened."""
+        """A person approved this ticket: only now is its branch pushed and a pull request opened,
+        or, for a project kept on this computer, its checked commit added to main."""
         tickets = {t.key: t for t in self._tickets()}
         ticket = tickets.get(key)
         if ticket is None:
@@ -490,10 +494,20 @@ class Controller:
             self.sending.add(key)
         try:
             covered = tickets.get(ticket.covers) if ticket.covers else None
-            published = Dispatcher(self.config, self.queue, log=self.log).publish(ticket, covered)
-            for sent in (ticket, covered):  # a feature goes out together with its tests
-                if sent:
-                    self.queue.update(sent, published=published)
+            dispatcher = Dispatcher(self.config, self.queue, log=self.log)
+            if self._has_remote():
+                published = dispatcher.publish(ticket, covered)
+                for sent in (ticket, covered):  # a feature goes out together with its tests
+                    if sent:
+                        self.queue.update(sent, published=published)
+            else:
+                with self._lock:  # the factory never reads main while it moves
+                    if self.is_running:
+                        raise ValueError("Stop the factory before adding work to your project.")
+                    published = dispatcher.apply_locally(ticket)
+                for added in (ticket, covered):  # the tests commit holds the feature it covers
+                    if added:
+                        self.queue.update(added, status="done", published=published)
         finally:
             self.sending.discard(key)
         self.note("", f"{key} approved and sent ({published})")

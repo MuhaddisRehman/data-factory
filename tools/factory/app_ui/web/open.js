@@ -13,13 +13,14 @@
         hint.classList.add("bad");
     }
     heading.hidden = list.hidden;
+    mountNewProject(page);
     const pathField = page.querySelector("input[name=path]");
-    const handedOver = decodeURIComponent(location.hash.slice(1));
+    const handedOver = location.hash === "#new" ? "" : decodeURIComponent(location.hash.slice(1));
     if (handedOver) {
         // The project dialog sent a folder that needs setting up.
         pathField.value = handedOver;
         page.querySelector("form.open-project").requestSubmit();
-    } else {
+    } else if (location.hash !== "#new") {
         pathField.focus();
     }
 })();

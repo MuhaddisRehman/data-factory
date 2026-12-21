@@ -43,10 +43,78 @@
     <p class="field-hint set-up-hint" role="status" aria-live="polite"></p>
     <button type="submit" class="button primary large">Check and set up</button>
   </form>
+  <button type="button" class="button show-new-project">Start something new…</button>
+  <section class="new-project" id="new-project" hidden>
+    <h2>Start something new</h2>
+    <form class="new-project-form">
+      <label class="field">What do you want to make? <span class="field-note">In your own words. Your AI writes a small first version with tests, and Handoff checks it before you use it.</span>
+        <textarea name="idea" rows="4" required></textarea>
+      </label>
+      <label class="field">Name
+        <input name="name" autocomplete="off" spellcheck="false" required placeholder="my-game">
+      </label>
+      <label class="field">Put it in <span class="field-note">Handoff makes a new folder with the name above inside this one</span>
+        <span class="path-row">
+          <input name="parent" autocomplete="off" spellcheck="false" required placeholder="C:\Users\you\code">
+          <button type="button" class="button browse-parent">Browse…</button>
+        </span>
+      </label>
+      <label class="field">AI that writes it
+        <select name="ai" required></select>
+        <span class="field-note ai-note"></span>
+      </label>
+      <p class="field-hint new-hint" role="status" aria-live="polite"></p>
+      <button type="submit" class="button primary large">Start</button>
+    </form>
+    <div class="new-progress" hidden>
+      <h3 class="new-progress-name"></h3>
+      <p class="field-hint new-message" role="status" aria-live="polite"></p>
+      <p class="new-summary" hidden></p>
+      <div class="new-programs" hidden>
+        <h4>Programs it needs</h4>
+        <ul class="new-program-list"></ul>
+        <button type="button" class="button new-recheck">Check again</button>
+      </div>
+      <pre class="new-output" hidden></pre>
+      <form class="new-proposal" hidden>
+        <p class="open-lede">Nothing here has run yet. These commands run only after you approve them, on a clean copy of the project.</p>
+        <label class="field">Check commands <span class="field-note">one per line; the first runs the tests</span>
+          <textarea name="checks" rows="3" required spellcheck="false"></textarea>
+        </label>
+        <label class="field">Setup commands <span class="field-note">optional, one per line: what a fresh copy needs first</span>
+          <textarea name="setup" rows="2" spellcheck="false"></textarea>
+        </label>
+        <label class="field">Try command <span class="field-note">optional: starts the project so you can use it</span>
+          <input name="try" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">Test files <span class="field-note">patterns; only a tests ticket may change them</span>
+          <textarea name="tests" rows="2" spellcheck="false"></textarea>
+        </label>
+        <label class="field">Check settings <span class="field-note">patterns no AI may change</span>
+          <textarea name="check_settings" rows="2" spellcheck="false"></textarea>
+        </label>
+        <button type="submit" class="button primary">Approve and check</button>
+      </form>
+      <form class="new-identity" hidden>
+        <label class="field">Your name <input name="name" autocomplete="name" required></label>
+        <label class="field">Your email <input name="email" type="email" autocomplete="email" required></label>
+        <button type="submit" class="button primary">Save and continue</button>
+      </form>
+      <div class="new-actions">
+        <button type="button" class="button primary new-open" hidden>Open the project</button>
+        <button type="button" class="button new-repair" hidden>Ask the AI to fix it</button>
+        <button type="button" class="button new-again" hidden>Ask the AI again</button>
+        <button type="button" class="button new-cancel">Cancel</button>
+      </div>
+    </div>
+    <h3 class="new-unfinished-heading" hidden>Not finished yet</h3>
+    <ul class="new-unfinished recent-projects" hidden></ul>
+  </section>
   <h2 class="recent-heading">Recent</h2>
   <ul class="recent-projects" hidden></ul>
 </main>
 <script src="projects.js"></script>
+<script src="new-project.js"></script>
 <script src="open.js"></script>
 </body>
 </html>

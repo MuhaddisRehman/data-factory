@@ -109,14 +109,14 @@ def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
     )
 
 
-def find_json(text: str) -> dict[str, Any] | None:
-    """The last JSON object holding a summary in an AI's reply (fenced or bare)."""
+def find_json(text: str, key: str = "summary") -> dict[str, Any] | None:
+    """The last JSON object holding `key` in an AI's reply (fenced or bare)."""
     for block in reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)):
         try:
             data = json.loads(block)
         except json.JSONDecodeError:
             continue
-        if isinstance(data, dict) and "summary" in data:
+        if isinstance(data, dict) and key in data:
             return data
     decoder = json.JSONDecoder()
     found = None
@@ -125,7 +125,7 @@ def find_json(text: str) -> dict[str, Any] | None:
             data, _ = decoder.raw_decode(text[match.start() :])
         except json.JSONDecodeError:
             continue
-        if isinstance(data, dict) and "summary" in data:
+        if isinstance(data, dict) and key in data:
             found = data
     return found
 

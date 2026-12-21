@@ -917,6 +917,37 @@ class Dispatcher:
             raise RuntimeError(f"git push failed: {out.strip()[-300:]}")
         return self._open_pr(ticket, branch, covered) or branch
 
+    def apply_locally(self, ticket: Ticket) -> str:
+        """Adds an approved ticket to the project's main branch on this computer, for a project that
+        sends nothing to GitHub. Only exactly the commit that passed its checks, and only as a
+        fast-forward: nothing is merged that was not checked as it is. Returns what was done."""
+        branch, commit = ticket.branch, ticket.ready_commit
+        tip = self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], self.root)[1].strip()
+        if not commit or tip != commit:
+            raise RuntimeError(f"{branch} changed after its checks, so it is not the work that passed.")
+        main_ref = f"refs/heads/{self.main}"
+        code, out = self._git(["rev-parse", "--verify", "--quiet", main_ref], self.root)
+        main_tip = out.strip()
+        if code != 0 or not main_tip:
+            raise RuntimeError(f"this project has no {self.main} branch to add it to.")
+        if self._git(["merge-base", "--is-ancestor", main_tip, commit], self.root)[0] != 0:
+            raise RuntimeError(f"{self.main} changed after this work began, so it can't be added as it "
+                               "was checked. Put it back in the queue to redo it on the new version.")
+        here = self._git(["symbolic-ref", "--quiet", "HEAD"], self.root)[1].strip()
+        if here == main_ref:  # the person's folder shows main: bring the files along with it
+            changed = self._git(["status", "--porcelain", "--untracked-files=no"], self.root)[1]
+            if changed.strip():
+                raise RuntimeError("your project folder has changes that aren't saved in Git. Save or "
+                                   "undo them, then approve again.")
+            code, out = self._git(["merge", "--ff-only", "-q", commit], self.root)
+            if code != 0:
+                raise RuntimeError(f"git couldn't add it to your folder: {out.strip()[-300:]}")
+        else:  # another branch is open in the folder: move main only, and only if no one else did
+            code, out = self._git(["update-ref", main_ref, commit, main_tip], self.root)
+            if code != 0:
+                raise RuntimeError(f"git couldn't add it to {self.main}: {out.strip()[-300:]}")
+        return f"Added to {self.main} on this computer"
+
     def _open_pr(self, ticket: Ticket, branch: str, covered: Ticket | None) -> str:
         """The new pull request's address, or "" when it could not be opened."""
         if not shutil.which("gh"):
