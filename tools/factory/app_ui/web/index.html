@@ -239,15 +239,16 @@
       <div class="board" id="board"></div>
       <div class="onboarding" id="onboarding" hidden>
         <div class="onboarding-card">
-          <h3>Give the team its first ticket</h3>
+          <h3>What should change first?</h3>
           <ol class="onboarding-steps">
             <li><span class="how-num">1</span><div><strong>Describe it</strong><span>One sentence; an AI drafts the rest.</span></div></li>
             <li><span class="how-num">2</span><div><strong>Check and create</strong><span>Edit the files and “done when” list.</span></div></li>
-            <li><span class="how-num">3</span><div><strong>Press Start</strong><span>Watch it move across the board.</span></div></li>
+            <li><span class="how-num">3</span><div><strong id="onboarding-start-title">Press Start</strong><span id="onboarding-start-note">The AI begins once the factory runs.</span></div></li>
+            <li><span class="how-num">4</span><div><strong>Review and approve</strong><span id="onboarding-review-note">When its checks pass, it waits under Review for you.</span></div></li>
           </ol>
           <button type="button" class="button primary large" id="onboarding-new">
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            New ticket
+            Describe the first change
           </button>
         </div>
       </div>
@@ -414,6 +415,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="projects.js"></script>
+<script src="ai-steps.js"></script>
 <script src="setup.js"></script>
 <script src="try.js"></script>
 <script src="app.js"></script>

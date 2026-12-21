@@ -244,7 +244,8 @@ class ServerWithoutAProject(WithSettingsFolder):
     def test_serves_the_open_a_project_page_with_its_token(self):
         status, page = self.request("GET", "/", has_token=False)
         self.assertEqual(status, 200)
-        self.assertIn(b"Open a project", page)
+        self.assertIn(b"Open a folder I already have", page)
+        self.assertIn(b"Start a new project", page)
         self.assertIn(self.server.token.encode(), page)
 
     def test_the_project_list_needs_the_token(self):

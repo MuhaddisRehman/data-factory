@@ -481,12 +481,31 @@ function pipelineSummary(board) {
     return parts.join(' <span class="sep">·</span> ');
 }
 
+// The empty board's guide: what to do first, and whether Start is still needed.
+function renderFirstChangeGuide() {
+    const data = app.data || {};
+    const hasAi = (data.lanes || []).some(isUsable);
+    const [title, note] = !hasAi
+        ? ["Turn on an AI", "None can work yet. Open Set up and turn one on."]
+        : data.is_running
+            ? ["Already running", "An AI picks the ticket up by itself."]
+            : ["Press Start", "Once the ticket is created, Start lets the AI begin."];
+    $("#onboarding-start-title").textContent = title;
+    $("#onboarding-start-note").textContent = note;
+    $("#onboarding-review-note").textContent = data.try?.can_try
+        ? "When its checks pass, it waits under Review. Approve it, then Try it to see the change."
+        : "When its checks pass, it waits under Review for you to approve.";
+}
+
 function renderBoard(board) {
     const isEmpty = board.length === 0;
     $("#onboarding").hidden = !isEmpty;
     $("#board").hidden = isEmpty;
     setHtml($("#pipeline-summary"), isEmpty ? "No tickets yet" : pipelineSummary(board));
-    if (isEmpty) return;
+    if (isEmpty) {
+        renderFirstChangeGuide();
+        return;
+    }
 
     const isRunning = Boolean(app.data?.is_running);
     const isFirstRender = app.placements === null;

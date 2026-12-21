@@ -4,80 +4,106 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Handoff · Open a project</title>
+<title>Handoff · Start or open a project</title>
 <link rel="stylesheet" href="style.css">
 <meta name="df-token" content="{{TOKEN}}">
 </head>
 <body data-view="open">
 <main class="open-page" id="open-page">
-  <h1>Open a project</h1>
-  <p class="open-lede">Handoff works in a Git project with a <code>factory.yaml</code> that says how to check its work.
-    Nothing in the folder changes until you approve a change.</p>
-  <form class="open-project">
-    <label class="field">Project folder
-      <span class="path-row">
-        <input name="path" autocomplete="off" spellcheck="false" required
-               placeholder="C:\Users\you\code\my-project">
-        <button type="button" class="button browse-folder">Browse…</button>
-      </span>
-    </label>
-    <p class="field-hint open-hint" role="status" aria-live="polite">Pick the folder, or paste its full path.</p>
-    <button type="submit" class="button primary large">Open</button>
-  </form>
-  <form class="set-up-project" hidden>
-    <h2>Set up <span class="set-up-name">this project</span></h2>
-    <p class="open-lede">Tell Handoff how to check the work in it. It runs these on a clean copy of the project now,
-      before any AI works on it, and keeps them in its own settings, not in the project.</p>
-    <label class="field">Check commands <span class="field-note">one per line, such as <code>npm test</code>. The first is the one the AI runs before it finishes.</span>
-      <textarea name="checks" rows="3" required spellcheck="false"></textarea>
-    </label>
-    <label class="field">Setup commands <span class="field-note">optional, one per line: what a fresh copy needs first, such as <code>npm ci</code></span>
-      <textarea name="setup" rows="2" spellcheck="false"></textarea>
-    </label>
-    <label class="field">Test files <span class="field-note">optional patterns, such as <code>tests/*</code> or <code>*.test.ts</code>. Only a tests ticket may change them.</span>
-      <input name="tests" autocomplete="off" spellcheck="false">
-    </label>
-    <label class="field">Check settings <span class="field-note">optional patterns no AI may change, such as <code>package.json</code></span>
-      <input name="check_settings" autocomplete="off" spellcheck="false">
-    </label>
-    <p class="field-hint set-up-hint" role="status" aria-live="polite"></p>
-    <button type="submit" class="button primary large">Check and set up</button>
-  </form>
-  <button type="button" class="button show-new-project">Start something new…</button>
+  <p class="back-link" hidden><a href="/">← Back to <span class="back-name"></span></a></p>
+  <h1>Handoff</h1>
+  <p class="open-lede">Make something with the AI you already pay for, or keep working on a project you have.
+    Nothing in your folder changes until you approve it.</p>
+  <div class="open-paths">
+    <button type="button" class="path-card show-new-project" aria-controls="new-project" aria-expanded="false">
+      <strong>Start a new project</strong>
+      <span>Describe it in your own words. Your AI writes a small first version, and Handoff checks it works.</span>
+    </button>
+    <button type="button" class="path-card show-open-folder" aria-controls="open-folder" aria-expanded="false">
+      <strong>Open a folder I already have</strong>
+      <span>A project on this computer. Handoff asks how to check it the first time.</span>
+    </button>
+  </div>
+
+  <section class="open-folder" id="open-folder" hidden>
+    <h2>Open a folder</h2>
+    <form class="open-project">
+      <label class="field">Project folder
+        <span class="path-row">
+          <input name="path" autocomplete="off" spellcheck="false" required
+                 placeholder="Choose it with Browse, or paste its full path">
+          <button type="button" class="button browse-folder">Browse…</button>
+        </span>
+      </label>
+      <p class="field-hint open-hint" role="status" aria-live="polite">Pick the folder, or paste its full path.</p>
+      <button type="submit" class="button primary large">Open</button>
+    </form>
+    <form class="set-up-project" hidden>
+      <h2>Set up <span class="set-up-name">this project</span></h2>
+      <p class="open-lede">Tell Handoff how to check the work in it. It runs these on a clean copy of the project now,
+        before any AI works on it, and keeps them in its own settings, not in the project.</p>
+      <label class="field">Check commands <span class="field-note">one per line, such as <code>npm test</code>. The first is the one the AI runs before it finishes.</span>
+        <textarea name="checks" rows="3" required spellcheck="false"></textarea>
+      </label>
+      <label class="field">Setup commands <span class="field-note">optional, one per line: what a fresh copy needs first, such as <code>npm ci</code></span>
+        <textarea name="setup" rows="2" spellcheck="false"></textarea>
+      </label>
+      <label class="field">Test files <span class="field-note">optional patterns, such as <code>tests/*</code> or <code>*.test.ts</code>. Only a tests ticket may change them.</span>
+        <input name="tests" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">Check settings <span class="field-note">optional patterns no AI may change, such as <code>package.json</code></span>
+        <input name="check_settings" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="field-hint set-up-hint" role="status" aria-live="polite"></p>
+      <button type="submit" class="button primary large">Check and set up</button>
+    </form>
+  </section>
+
   <section class="new-project" id="new-project" hidden>
-    <h2>Start something new</h2>
+    <h2>Start a new project</h2>
     <form class="new-project-form">
+      <fieldset class="get-ready">
+        <legend>Get ready</legend>
+        <p class="ready-git" role="status" aria-live="polite"></p>
+        <p class="field-note">Pick the AI you pay for. It needs to show Ready before it can start.</p>
+        <div class="ai-cards" role="radiogroup" aria-label="AI that writes it">
+          <p class="field-note ai-cards-loading">Looking for your AI tools…</p>
+        </div>
+        <button type="button" class="button small ready-refresh">Check again</button>
+      </fieldset>
       <label class="field">What do you want to make? <span class="field-note">In your own words. Your AI writes a small first version with tests, and Handoff checks it before you use it.</span>
-        <textarea name="idea" rows="4" required></textarea>
+        <textarea name="idea" rows="4" required placeholder="A page where my class can sign up for the bake sale"></textarea>
       </label>
       <label class="field">Name
-        <input name="name" autocomplete="off" spellcheck="false" required placeholder="my-game">
+        <input name="name" autocomplete="off" spellcheck="false" required placeholder="bake-sale">
       </label>
       <label class="field">Put it in <span class="field-note">Handoff makes a new folder with the name above inside this one</span>
         <span class="path-row">
-          <input name="parent" autocomplete="off" spellcheck="false" required placeholder="C:\Users\you\code">
+          <input name="parent" autocomplete="off" spellcheck="false" required>
           <button type="button" class="button browse-parent">Browse…</button>
         </span>
       </label>
-      <label class="field">AI that writes it
-        <select name="ai" required></select>
-        <span class="field-note ai-note"></span>
-      </label>
+      <label class="check-field"><input type="checkbox" name="should_use_ai" checked>
+        <span>Use <span class="use-ai-name">this AI</span> for changes to this project</span></label>
       <p class="field-hint new-hint" role="status" aria-live="polite"></p>
-      <button type="submit" class="button primary large">Start</button>
+      <button type="submit" class="button primary large" disabled>Start</button>
     </form>
     <div class="new-progress" hidden>
       <h3 class="new-progress-name"></h3>
+      <p class="new-stage" hidden><strong class="new-stage-name"></strong> · <span class="new-elapsed"></span>
+        <span class="field-note">You can leave this open. Cancel keeps your files.</span></p>
       <p class="field-hint new-message" role="status" aria-live="polite"></p>
       <p class="new-summary" hidden></p>
       <div class="new-programs" hidden>
-        <h4>Programs it needs</h4>
+        <h4>It needs</h4>
         <ul class="new-program-list"></ul>
         <button type="button" class="button new-recheck">Check again</button>
       </div>
       <pre class="new-output" hidden></pre>
       <form class="new-proposal" hidden>
-        <p class="open-lede">Nothing here has run yet. These commands run only after you approve them, on a clean copy of the project.</p>
+        <div class="proposal-summary"></div>
+        <p class="open-lede">None of the commands Handoff will use have run yet. They run only after you approve them,
+          on a clean copy of the project. You can change them first.</p>
         <label class="field">Check commands <span class="field-note">one per line; the first runs the tests</span>
           <textarea name="checks" rows="3" required spellcheck="false"></textarea>
         </label>
@@ -87,12 +113,15 @@
         <label class="field">Try command <span class="field-note">optional: starts the project so you can use it</span>
           <input name="try" autocomplete="off" spellcheck="false">
         </label>
-        <label class="field">Test files <span class="field-note">patterns; only a tests ticket may change them</span>
-          <textarea name="tests" rows="2" spellcheck="false"></textarea>
-        </label>
-        <label class="field">Check settings <span class="field-note">patterns no AI may change</span>
-          <textarea name="check_settings" rows="2" spellcheck="false"></textarea>
-        </label>
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <label class="field">Test files <span class="field-note">patterns; only a tests ticket may change them</span>
+            <textarea name="tests" rows="2" spellcheck="false"></textarea>
+          </label>
+          <label class="field">Protected files <span class="field-note">patterns no AI may change, because they decide how the checks run</span>
+            <textarea name="check_settings" rows="2" spellcheck="false"></textarea>
+          </label>
+        </details>
         <button type="submit" class="button primary">Approve and check</button>
       </form>
       <form class="new-identity" hidden>
@@ -108,12 +137,14 @@
       </div>
     </div>
     <h3 class="new-unfinished-heading" hidden>Not finished yet</h3>
-    <ul class="new-unfinished recent-projects" hidden></ul>
+    <ul class="new-unfinished" hidden></ul>
   </section>
+
   <h2 class="recent-heading">Recent</h2>
   <ul class="recent-projects" hidden></ul>
 </main>
 <script src="projects.js"></script>
+<script src="ai-steps.js"></script>
 <script src="new-project.js"></script>
 <script src="open.js"></script>
 </body>

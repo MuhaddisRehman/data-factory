@@ -28,6 +28,8 @@ function updateSetup(data) {
     if (!setup.hasOpened) {
         setup.hasOpened = true;
         if (hasNoAi() && app.view !== "setup") showView("setup"); // first run: start here
+        // a project with no tickets yet opens on its board, where the first-change guide waits
+        else if (app.view === "landing" && !(app.data?.board || []).length) showView("control");
     }
     const previous = setup.jobs;
     setup.jobs = data.setup_jobs || {};
@@ -37,27 +39,14 @@ function updateSetup(data) {
     renderSetup();
 }
 
-// The one next step for an AI: what its status says and which button moves it forward.
+// The one next step for an AI (ai-steps.js), drawn as this page's status and button.
 function nextStep(tool) {
-    const button = (action, label, isPrimary = true) =>
-        `<button type="button" class="button small${isPrimary ? " primary" : ""}" data-setup="${action}" data-name="${esc(tool.name)}">${label}</button>`;
-    const guide = tool.help_url
-        ? `<a href="${esc(tool.help_url)}" target="_blank" rel="noopener">Install guide</a>` : "";
-    if (!tool.is_installed) {
-        return { status: "Not installed", tone: "", actions: tool.can_install ? button("install", "Install") : guide };
-    }
-    if (tool.signed_in === "no") {
-        return { status: "Signed out", tone: "", actions: button("sign-in", "Sign in") };
-    }
-    if (tool.problem) return { status: tool.problem, tone: "", actions: "" };
-    const hasPassed = Boolean(tool.is_tested);
-    const hasFailed = tool.test?.is_passed === false;
-    const status = hasPassed ? "Ready" : hasFailed ? "Test failed" : tool.signed_in === "yes" ? "Signed in" : "Installed";
-    return {
-        status,
-        tone: hasPassed ? "is-good" : hasFailed ? "is-bad" : "",
-        actions: button("test", hasPassed ? "Test again" : "Test it", !hasPassed),
-    };
+    const step = aiNextStep(tool);
+    const actions = step.action
+        ? `<button type="button" class="button small${step.action.isPrimary ? " primary" : ""}" data-setup="${step.action.kind}" data-name="${esc(tool.name)}">${step.action.label}</button>`
+        : step.guide && !tool.is_installed
+            ? `<a href="${esc(step.guide)}" target="_blank" rel="noopener">Install guide</a>` : "";
+    return { status: step.status, tone: step.tone, actions };
 }
 
 function setupSwitch(tool) {
@@ -82,7 +71,7 @@ function setupNote(tool, job) {
         return `<p class="setup-note ${job.state === "done" ? "is-good" : "is-bad"}" role="status">${esc(job.message)}</p>`;
     }
     if (tool.needs_node && !tool.is_installed) {
-        return `<p class="setup-note">Needs Node.js first: <a href="https://nodejs.org" target="_blank" rel="noopener">get it here</a>, then check again.</p>`;
+        return `<p class="setup-note">Needs Node.js first: <a href="${NODE_DOWNLOAD}" target="_blank" rel="noopener">get it here</a>, then check again.</p>`;
     }
     if (tool.problem && tool.signed_in !== "no") return `<p class="setup-note">${esc(tool.problem_detail)}</p>`;
     if (tool.is_installed && !tool.test && tool.signed_in !== "no") {

@@ -24,6 +24,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -509,6 +510,7 @@ AI_FIELDS = (  # what the page needs to show one AI and its next step
     "needs_node",
     "can_sign_in",
     "can_paste_code",
+    "test",
 )
 
 
@@ -547,14 +549,26 @@ def ai_problem(name: str, lane: dict[str, Any]) -> str:
     return ""
 
 
+def ai_label(name: str) -> str:
+    """The AI's name as people know it ("Claude Code", not "claude")."""
+    from .setup import CATALOG
+
+    tool = CATALOG.get(name)
+    return tool.label if tool else name
+
+
 def default_parent() -> Path:
     """Where new projects go unless the person chooses another folder."""
     return Path.home() / DEFAULT_PARENT_NAME
 
 
+GIT_LINUX_HINT = "On Linux, install the git package from your system's software centre instead."
+
+
 def git_view() -> dict[str, Any]:
     refresh_path()
-    return {"is_found": shutil.which("git") is not None, "url": GIT_DOWNLOAD}
+    hint = GIT_LINUX_HINT if sys.platform.startswith("linux") else ""
+    return {"is_found": shutil.which("git") is not None, "url": GIT_DOWNLOAD, "hint": hint}
 
 
 def prepare_personal_settings(folder: Path, ai: str, should_use_ai: bool) -> None:
@@ -789,7 +803,7 @@ class NewProjects:
             "idea": idea,
             "ai": ai,
             "state": GENERATING,
-            "message": f"{ai} is writing the first version. This can take several minutes.",
+            "message": f"{ai_label(ai)} is writing the first version. This can take several minutes.",
             "repairs_left": MAX_REPAIRS,
             "should_use_ai": bool(should_use_ai),
         }
@@ -833,7 +847,7 @@ class NewProjects:
     def _ask_again(self, start: dict[str, Any], body: dict[str, Any]) -> None:
         with self._lock:
             self._expect(start, NOT_WRITTEN)
-            start.update(state=GENERATING, message=f"{start['ai']} is writing again.")
+            start.update(state=GENERATING, message=f"{ai_label(start['ai'])} is writing again.")
             self._save(start)
         self._spawn(lambda: self._generate(start))
 
@@ -876,7 +890,7 @@ class NewProjects:
             start.update(
                 repairs_left=start["repairs_left"] - 1,
                 state=REPAIRING,
-                message=f"{start['ai']} is fixing it.",
+                message=f"{ai_label(start['ai'])} is fixing it.",
             )
             self._save(start)
         self._spawn(lambda: self._run_repair(start))
@@ -908,7 +922,7 @@ class NewProjects:
             self._set(
                 start,
                 NEEDS_APPROVAL,
-                f"{start['ai']} wrote a first version. Check the commands, then approve them.",
+                f"{ai_label(start['ai'])} wrote a first version. Check the commands, then approve them.",
                 proposal=proposal,
                 form=proposal_to_form(proposal),
             )
