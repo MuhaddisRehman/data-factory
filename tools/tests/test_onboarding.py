@@ -34,9 +34,8 @@ class FreshPath(WithSettingsFolder):
         home = self.scratch / "person"
         (home / ".local" / "bin").mkdir(parents=True)
         fresh = paths.fresh_path("/usr/bin:/bin", home, is_windows=False)
-        self.assertEqual(
-            fresh.split(":"), ["/usr/bin", "/bin", str(home / ".local" / "bin")]
-        )
+        # compared whole: on Windows the scratch folder's own path holds a colon (C:\...)
+        self.assertEqual(fresh, ":".join(["/usr/bin", "/bin", str(home / ".local" / "bin")]))
 
     def test_adds_the_registry_path_on_windows_once(self):
         home = self.scratch / "person"
@@ -80,7 +79,7 @@ class Installers(WithSettingsFolder):
             mock.patch.object(setup, "system_key", return_value="posix"),
         ):
             command = setup.installer_command(setup.CATALOG["claude"])
-        self.assertTrue(command[0].endswith(("bash", "bash.cmd")))
+        self.assertTrue(command[0].lower().endswith(("bash", "bash.cmd")))  # Windows: bash.CMD
         self.assertEqual(command[1:], ["-c", "curl -fsSL https://claude.ai/install.sh | bash"])
 
     def test_uses_powershell_on_windows(self):

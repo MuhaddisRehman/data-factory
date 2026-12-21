@@ -124,9 +124,9 @@ class TryIt(unittest.TestCase):
         self.assertIn("isn't installed", view["output"])
 
     def test_one_run_at_a_time(self):
-        runner = self.runner([PYTHON, "-c", "import time; print('up', flush=True); time.sleep(60)"])
+        runner = self.runner([PYTHON, "-c", "import time; print('u' + 'p', flush=True); time.sleep(60)"])
         runner.start()
-        self.wait(runner, lambda view: view["state"] == RUNNING and "up" in view["output"])
+        self.wait(runner, lambda view: view["state"] == RUNNING and "up" in view["output"].splitlines())
         with self.assertRaisesRegex(ValueError, "already running"):
             runner.start()
 
@@ -136,11 +136,12 @@ class TryIt(unittest.TestCase):
             "import subprocess, sys, time;"
             f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']);"
             f"open({str(child_pid)!r}, 'w').write(str(child.pid));"
-            "print('serving', flush=True); time.sleep(60)"
+            "print('serv' + 'ing', flush=True); time.sleep(60)"
         )
         runner = self.runner([PYTHON, "-c", server])
         runner.start()
-        self.wait(runner, lambda view: "serving" in view["output"])
+        # its own line, not the "$ command" line that echoes the script
+        self.wait(runner, lambda view: "serving" in view["output"].splitlines())
         pid = int(child_pid.read_text())
         self.assertTrue(is_alive(pid))
         runner.stop()
@@ -162,12 +163,12 @@ class TryIt(unittest.TestCase):
 
     def test_closing_handoff_stops_it(self):
         (self.folder / "tickets.yaml").write_text("tickets: []\n")
-        command = [PYTHON, "-c", "import time; print('up', flush=True); time.sleep(60)"]
+        command = [PYTHON, "-c", "import time; print('u' + 'p', flush=True); time.sleep(60)"]
         controller = Controller({"root": str(self.folder), "queue": "yaml", "lanes": {},
                                  "contract": {"try": command, "checks": []}})
         self.assertTrue(controller.state()["try"]["can_try"])
         controller.trial.start()
-        self.wait(controller.trial, lambda view: "up" in view["output"])
+        self.wait(controller.trial, lambda view: "up" in view["output"].splitlines())
         controller.close()
         self.assertEqual(self.wait(controller.trial)["state"], STOPPED)
 
