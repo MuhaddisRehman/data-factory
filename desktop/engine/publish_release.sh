@@ -15,7 +15,7 @@ if [ ! -f "$notes" ]; then
 fi
 if ! gh release view "$tag" >/dev/null 2>&1; then
   # Another job may create it at the same moment; then uploading below is all that's left to do.
-  gh release create "$tag" --verify-tag --prerelease --title "Handoff $tag (test build)" \
+  gh release create "$tag" --verify-tag --latest --title "Handoff $tag (test build)" \
     --notes-file "$notes" || gh release view "$tag" >/dev/null
 fi
 gh release upload "$tag" "$@" --clobber

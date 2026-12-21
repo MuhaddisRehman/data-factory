@@ -112,7 +112,9 @@ def main() -> None:
     plain = make_project(scratch, "plain-project", has_settings=False)
     process, address = start(engine, environment)
     status, data = call(address, "POST", "/api/projects/open", {"path": str(plain)})
-    expect(status == 400 and json.loads(data).get("needs_setup") is True, "a plain repo asks for setup")
+    expect(
+        status == 400 and json.loads(data).get("needs_setup") is True, "a plain repo asks for setup"
+    )
     form = {"path": str(plain), "checks": "git --version"}
     status, data = call(address, "POST", "/api/projects/setup", form)
     expect(status == 200, f"it sets up the plain repo ({data[:300]!r})")
