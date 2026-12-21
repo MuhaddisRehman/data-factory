@@ -64,23 +64,30 @@ class VersionTests(unittest.TestCase):
 
 class ConfigTests(unittest.TestCase):
     def test_a_release_build_carries_the_key_and_makes_signed_files(self) -> None:
-        config = updater_release.build_config("0.1.0-alpha.3", " KEY \n")
+        config = updater_release.build_config("0.1.0-alpha.3", " KEY \n", checks_for_updates=True)
         self.assertEqual(config["version"], "0.1.0-alpha.3")
         self.assertTrue(config["bundle"]["createUpdaterArtifacts"])
-        self.assertEqual(config["plugins"]["updater"]["pubkey"], "KEY")
+        self.assertEqual(config["plugins"]["updater"], {"pubkey": "KEY"})
 
-    def test_a_build_without_a_key_never_checks_for_updates(self) -> None:
-        self.assertNotIn("plugins", updater_release.build_config("0.1.0", ""))
+    def test_a_build_with_a_throwaway_key_never_checks_for_updates(self) -> None:
+        config = updater_release.build_config("0.1.0-ci.4", "KEY", checks_for_updates=False)
+        self.assertEqual(config["plugins"]["updater"]["endpoints"], [])
+
+    def test_a_build_without_a_key_is_refused(self) -> None:
+        with self.assertRaisesRegex(updater_release.ReleaseError, "is empty"):
+            updater_release.build_config("0.1.0", " ", checks_for_updates=True)
 
     def test_the_command_reads_the_key_from_the_environment(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "updater.conf.json"
             os.environ[updater_release.PUBLIC_KEY_VARIABLE] = "KEY"
             try:
-                self.assertEqual(updater_release.main(["config", "0.1.0-alpha.3", str(out)]), 0)
+                arguments = ["config", "0.1.0-ci.4", str(out), "--no-update-checks"]
+                self.assertEqual(updater_release.main(arguments), 0)
             finally:
                 del os.environ[updater_release.PUBLIC_KEY_VARIABLE]
-            self.assertEqual(json.loads(out.read_text())["plugins"]["updater"]["pubkey"], "KEY")
+            updater = json.loads(out.read_text())["plugins"]["updater"]
+            self.assertEqual(updater, {"pubkey": "KEY", "endpoints": []})
 
 
 class ManifestTests(unittest.TestCase):

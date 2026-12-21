@@ -3,8 +3,9 @@
 //!
 //! The update manifest (`latest.json`) and the signed installers come from the release workflow
 //! (see `.github/workflows/desktop.yml` and `desktop/engine/updater_release.py`). Only release
-//! builds made from a version tag carry the updater's public key; any build without one (a
-//! development build, or a pull-request build) never checks, since it could not verify a download.
+//! builds made from a version tag carry both the updater's public key and the address to check.
+//! Any other build (a development build, or a pull-request build signed with a throwaway key)
+//! never checks.
 
 use std::sync::Arc;
 

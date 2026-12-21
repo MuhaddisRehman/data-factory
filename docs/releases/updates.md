@@ -30,8 +30,8 @@ pre-releases; the title still says "(test build)". Downloads need the repository
 releases, to be public. If the repository turns private, testers' apps can't see updates.
 
 Pull requests and pushes to main build the same way with a throwaway key made inside the job and
-version `0.1.0-ci.<run number>`, and check those signatures too. Those builds carry no public key,
-so they never check for updates.
+version `0.1.0-ci.<run number>`, and check those signatures too. Those builds are given no
+address to check, so they never look for updates.
 
 ## Setting up the signing key (once)
 

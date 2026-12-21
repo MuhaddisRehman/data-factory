@@ -1,12 +1,13 @@
 """The release side of Handoff's in-app updater.
 
-    python desktop/engine/updater_release.py config VERSION OUT_FILE
+    python desktop/engine/updater_release.py config VERSION OUT_FILE [--no-update-checks]
     python desktop/engine/updater_release.py manifest --tag TAG --repo OWNER/NAME \\
         --public-key KEY --out latest.json INSTALLER...
 
 `config` writes the extra Tauri configuration a build uses: the version (taken from the tag on a
-release), signed updater files, and the updater's public key from `TAURI_UPDATER_PUBLIC_KEY` when
-it is set. A build without the key still signs its files but never checks for updates.
+release), signed updater files, and the updater's public key from `TAURI_UPDATER_PUBLIC_KEY`, which
+the Tauri CLI needs in order to sign. With `--no-update-checks` the app is also given no address to
+check, for builds signed with a throwaway key.
 
 `manifest` writes `latest.json`, the file the app reads to learn of a new version. Each installer
 needs its `.sig` next to it. Every signature is verified against the public key, and must name the
@@ -58,14 +59,20 @@ def version_from_tag(tag: str) -> str:
     return version
 
 
-def build_config(version: str, public_key: str) -> dict[str, Any]:
+def build_config(version: str, public_key: str, checks_for_updates: bool) -> dict[str, Any]:
     """The Tauri configuration merged over tauri.conf.json for a build with updater files."""
     if not VERSION_PATTERN.match(version):
         raise ReleaseError(f"{version} is not a version like 0.1.0-alpha.3")
-    config: dict[str, Any] = {"version": version, "bundle": {"createUpdaterArtifacts": True}}
-    if public_key.strip():
-        config["plugins"] = {"updater": {"pubkey": public_key.strip()}}
-    return config
+    if not public_key.strip():
+        raise ReleaseError(f"{PUBLIC_KEY_VARIABLE} is empty; the Tauri CLI needs it to sign")
+    updater: dict[str, Any] = {"pubkey": public_key.strip()}
+    if not checks_for_updates:
+        updater["endpoints"] = []
+    return {
+        "version": version,
+        "bundle": {"createUpdaterArtifacts": True},
+        "plugins": {"updater": updater},
+    }
 
 
 def targets_for(file_name: str) -> list[str]:
@@ -171,6 +178,7 @@ def main(arguments: list[str]) -> int:
     config = commands.add_parser("config")
     config.add_argument("version")
     config.add_argument("out", type=Path)
+    config.add_argument("--no-update-checks", action="store_true")
     manifest = commands.add_parser("manifest")
     manifest.add_argument("--tag", required=True)
     manifest.add_argument("--repo", required=True)
@@ -182,7 +190,9 @@ def main(arguments: list[str]) -> int:
     try:
         if options.command == "config":
             public_key = os.environ.get(PUBLIC_KEY_VARIABLE, "")
-            content = build_config(options.version, public_key)
+            content = build_config(
+                options.version, public_key, checks_for_updates=not options.no_update_checks
+            )
         else:
             content = build_manifest(
                 options.tag, options.repo, options.public_key, options.installers, options.notes
