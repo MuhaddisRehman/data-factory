@@ -199,23 +199,59 @@ def ensure_local_settings(root: Path) -> bool:
 
 
 # ---------------------------------------------------------------------- checks
-def read_tests(root: Path) -> dict[str, Any]:
+def shared_tests_root() -> Path:
+    """Where test results are kept for every project: the folder the opening page tests AIs in.
+    A result counts only for the exact command it tested (is_tested_command), so an AI tested
+    before a project existed is ready in it, and one tested in a project is ready on the opening
+    page, as long as it is run the same way."""
+    return settings_folder() / FIRST_RUN_FOLDER
+
+
+def _read_tests_file(root: Path) -> dict[str, Any]:
     try:
-        return json.loads((root / TESTS_FILE).read_text(encoding="utf-8"))
+        data = json.loads((root / TESTS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _is_same_folder(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve()
+    except OSError:
+        return False
+
+
+def read_tests(root: Path) -> dict[str, Any]:
+    """The newest test result of each AI, from this folder and from the shared results."""
+    own = _read_tests_file(root)
+    shared_root = shared_tests_root()
+    if _is_same_folder(root, shared_root):
+        return own
+    merged = dict(own)
+    for name, result in _read_tests_file(shared_root).items():
+        mine = merged.get(name)
+        is_newer = not isinstance(mine, dict) or str(result.get("at", "")) > str(mine.get("at", ""))
+        if isinstance(result, dict) and is_newer:
+            merged[name] = result
+    return merged
+
+
+def _write_test(root: Path, lane_name: str, result: dict[str, Any]) -> None:
+    results = _read_tests_file(root)
+    results[lane_name] = result
+    path = root / TESTS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
 def save_test(root: Path, lane_name: str, is_passed: bool, command: list[str]) -> None:
-    results = read_tests(root)
-    results[lane_name] = {
-        "is_passed": is_passed,
-        "at": time.strftime("%Y-%m-%d %H:%M"),
-        "command": command,
-    }
-    path = root / TESTS_FILE
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    result = {"is_passed": is_passed, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "command": command}
+    _write_test(root, lane_name, result)
+    shared_root = shared_tests_root()
+    if not _is_same_folder(root, shared_root):
+        with contextlib.suppress(OSError):  # the project's own copy is what counts there
+            _write_test(shared_root, lane_name, result)
 
 
 def sign_in_state(tool: Tool | None, root: Path) -> str:

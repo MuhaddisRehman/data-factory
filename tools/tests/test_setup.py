@@ -53,6 +53,10 @@ class SetupCase(unittest.TestCase):
     def setUp(self):
         self.parent = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.parent, ignore_errors=True)
+        # test results are shared through Handoff's settings folder: each test gets its own
+        settings = mock.patch.dict(os.environ, {"HANDOFF_HOME": str(self.parent / "settings")})
+        settings.start()
+        self.addCleanup(settings.stop)
         self.root = self.parent / "project"
         self.root.mkdir()
         self.tools = self.parent / "bin"

@@ -7,6 +7,7 @@ Run: python -m unittest tools.tests.test_onboarding -v
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from tools.factory import new_project, paths, setup  # noqa: E402
+from tools.factory.app_ui.drafting import TEMPLATES, draft_prompt  # noqa: E402
 from tools.factory.app_ui.server import NoProject, make_server  # noqa: E402
 from tools.factory.config import load_config, settings_folder  # noqa: E402
 from tools.factory.new_project import DONE, NewProjects  # noqa: E402
@@ -237,6 +239,57 @@ class KeepingTheAI(WithFakeAI):
         config = load_config(self.finish(should_use_ai=False))
         self.assertFalse(config["lanes"].get("fake", {}).get("enabled"))
         self.assertFalse(any(lane.get("enabled") for lane in config["lanes"].values()))
+
+
+class AnyKindOfProject(unittest.TestCase):
+    """Drafting a ticket assumes no language or library: the AI follows the project's AGENTS.md."""
+
+    DATA_PROFILING_WORDS = ("pandas", "DataFrame", "app/profiling", "count_missing", "frame")
+
+    def test_no_template_or_example_assumes_a_stack(self):
+        for template in TEMPLATES:
+            prompt = draft_prompt(template, "Add a pause button", ["tests/*"])
+            with self.subTest(template=template["name"]):
+                for word in self.DATA_PROFILING_WORDS:
+                    self.assertNotIn(word, prompt)
+                self.assertIn("AGENTS.md and follow it", prompt)
+
+    def test_the_composer_placeholders_assume_no_stack(self):
+        page = (ROOT / "tools/factory/app_ui/web/index.html").read_text(encoding="utf-8")
+        placeholders = " ".join(re.findall(r'placeholder="([^"]*)"', page))
+        for word in ("frame", "column", "uniques", "app/"):
+            self.assertNotIn(word, placeholders)
+
+
+class SharedTestResults(WithSettingsFolder):
+    """An AI tested on the opening page is ready in a project, and the other way round, as long as
+    it runs the same command."""
+
+    COMMAND = ["claude", "-p", "{prompt}"]
+
+    def test_a_test_before_any_project_counts_in_a_project(self):
+        setup.save_test(Path(setup.first_run_config()["root"]), "claude", True, self.COMMAND)
+        project = self.scratch / "project"
+        project.mkdir()
+        tests = setup.read_tests(project)
+        self.assertTrue(setup.is_tested_command({"command": self.COMMAND}, tests["claude"]))
+        self.assertFalse(setup.is_tested_command({"command": ["other"]}, tests["claude"]))
+
+    def test_a_test_in_a_project_counts_on_the_opening_page(self):
+        project = self.scratch / "project"
+        project.mkdir()
+        setup.save_test(project, "claude", True, self.COMMAND)
+        shared = setup.read_tests(Path(setup.first_run_config()["root"]))
+        self.assertTrue(shared["claude"]["is_passed"])
+
+    def test_the_newest_result_wins(self):
+        project = self.scratch / "project"
+        project.mkdir()
+        with mock.patch.object(setup.time, "strftime", return_value="2026-12-01 10:00:00"):
+            setup.save_test(project, "claude", True, self.COMMAND)
+        with mock.patch.object(setup.time, "strftime", return_value="2026-12-02 10:00:00"):
+            setup.save_test(Path(setup.first_run_config()["root"]), "claude", False, self.COMMAND)
+        self.assertFalse(setup.read_tests(project)["claude"]["is_passed"])
 
 
 if __name__ == "__main__":

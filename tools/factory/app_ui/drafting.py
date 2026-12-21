@@ -33,9 +33,9 @@ TEMPLATES: list[dict[str, Any]] = [
         "kind": "impl",
         "difficulty": "medium",
         "with_tests": True,
-        "guidance": "Describe the behaviour to add as a small pure function that takes a "
-        "pandas.DataFrame. Acceptance lines must be checkable by a test: an input and the "
-        "expected result, including edge cases such as an empty frame.",
+        "guidance": "Describe the behaviour to add in the way this project is already built, "
+        "following its AGENTS.md. Acceptance lines must be checkable by an automated test: what "
+        "happens and what should result, including edge cases such as empty or missing input.",
     },
     {
         "name": "Bug",
@@ -50,8 +50,8 @@ TEMPLATES: list[dict[str, Any]] = [
         "kind": "tests",
         "difficulty": "easy",
         "with_tests": False,
-        "guidance": "Name the existing functions to test and the test file to create in tests/. "
-        "Acceptance lines list the behaviours the tests must check.",
+        "guidance": "Name the existing code to test and the test file to create, where this "
+        "project keeps its tests. Acceptance lines list the behaviours the tests must check.",
     },
 ]
 
@@ -65,12 +65,12 @@ def template_named(name: str) -> dict[str, Any]:
 
 def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
     """The task the drafting AI gets, written to .factory/task.md in its throwaway copy."""
-    example = {
-        "summary": "Count missing values per column",
+    example = {  # shapes only: the files and wording come from this project, not from here
+        "summary": "Show an error when the save file is missing",
         "difficulty": template["difficulty"],
-        "files": ["app/profiling.py"],
-        "acceptance": ["count_missing(frame) returns {column name: number of missing values}"],
-        "test_files": ["tests/test_profiling.py"],
+        "files": ["path/to/the_file_that_changes"],
+        "acceptance": ["Loading with no save file shows the message 'No saved game yet'"],
+        "test_files": ["path/to/its_test_file"],
     }
     return "\n".join(
         [
@@ -81,8 +81,8 @@ def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
             "> " + "\n> ".join(idea.strip().splitlines()),
             "",
             f"Test files are the ones matching: {', '.join(tests)}.",
-            "Read AGENTS.md and the code the request is about, so the ticket names real files and",
-            "functions. Do not change any code.",
+            "Read AGENTS.md and follow it. Read the code the request is about, so the ticket names",
+            "real files from this project in its own language and tools. Do not change any code.",
             "",
             "Another AI will do the ticket without seeing this conversation, so it must stand on",
             "its own. Keep it to one focused change.",
