@@ -67,7 +67,7 @@ class Ticket:
     built_lane: str = ""
     resume_branch: str = ""  # work to continue: left at a usage limit, or an attempt a person put back
     ready_commit: str = ""  # the exact commit that passed its checks: approving sends this one
-    published: str = ""  # set once approved and sent: the pull request's address, or the branch name
+    published: str = ""  # set once approved: the pull request's address, the branch name, or "Added to main …"
     note: str = ""
 
     @classmethod

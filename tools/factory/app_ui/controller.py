@@ -19,6 +19,7 @@ from typing import Any
 from ..config import enabled_lanes, load_config, project_contract, save_lane_enabled
 from ..engine import (
     CUT_SHORT,
+    LOCAL_APPROVAL_PREFIX,
     Dispatcher,
     docker_command,
     find_main_branch,
@@ -355,6 +356,9 @@ class Controller:
                     reasons.append(self._why_nobody(ticket, lanes))
                 row["blocked"] = reasons
             row["can_approve"] = self._can_approve(ticket)
+            # approving adds the work on this computer when there is nowhere to send it
+            row["approves_locally"] = row["can_approve"] and not self._has_remote()
+            row["is_added_locally"] = ticket.published.startswith(LOCAL_APPROVAL_PREFIX)
             rows.append(row)
         return rows
 
@@ -503,14 +507,15 @@ class Controller:
             else:
                 with self._lock:  # the factory never reads main while it moves
                     if self.is_running:
-                        raise ValueError("Stop the factory before adding work to your project.")
+                        raise ValueError("Press Stop first, then approve again. The project must not "
+                                         "change while an AI might be starting work on it.")
                     published = dispatcher.apply_locally(ticket)
                 for added in (ticket, covered):  # the tests commit holds the feature it covers
                     if added:
                         self.queue.update(added, status="done", published=published)
         finally:
             self.sending.discard(key)
-        self.note("", f"{key} approved and sent ({published})")
+        self.note("", f"{key} approved ({published})")
         return published
 
     # ------------------------------------------------------------------ drafting

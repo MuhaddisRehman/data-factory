@@ -76,6 +76,7 @@ LANE_INSTRUCTION = "Do the task described in .factory/task.md (read that file fi
 
 
 _running: dict[subprocess.Popen, Path] = {}  # agents and checks at work now, and their folders
+LOCAL_APPROVAL_PREFIX = "Added to"  # what a ticket approved on this computer says it was
 _running_lock = threading.Lock()
 
 
@@ -884,7 +885,8 @@ class Dispatcher:
         # only the commit the checks saw is ready; if the branch moved since, approving it is refused
         ticket.branch, ticket.ready_commit = branch, checked or tip
         published = ""
-        pr_note = "Ready. Nothing has left this computer" + ("; approve it to send it." if self.has_remote else ".")
+        pr_note = ("Ready. Nothing has left this computer; approve it to send it." if self.has_remote
+                   else "Ready. Approve it to add it to your project.")
         if self.is_sharing_early:
             try:
                 published = self.publish(ticket, covered)
@@ -946,7 +948,7 @@ class Dispatcher:
             code, out = self._git(["update-ref", main_ref, commit, main_tip], self.root)
             if code != 0:
                 raise RuntimeError(f"git couldn't add it to {self.main}: {out.strip()[-300:]}")
-        return f"Added to {self.main} on this computer"
+        return f"{LOCAL_APPROVAL_PREFIX} {self.main} on this computer"
 
     def _open_pr(self, ticket: Ticket, branch: str, covered: Ticket | None) -> str:
         """The new pull request's address, or "" when it could not be opened."""

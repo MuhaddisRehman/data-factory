@@ -24,7 +24,7 @@ from tools.factory.new_project import DONE, NewProjects  # noqa: E402
 from tools.factory.projects import ProjectError, ProjectSwitcher  # noqa: E402
 from tools.tests.fake_tools import add_tool  # noqa: E402
 from tools.tests.support.projects import WithSettingsFolder  # noqa: E402
-from tools.tests.test_new_project import WithFakeAI  # noqa: E402
+from tools.tests.support.new_project import WithFakeAI  # noqa: E402
 
 
 class FreshPath(WithSettingsFolder):
