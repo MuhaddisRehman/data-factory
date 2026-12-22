@@ -322,7 +322,14 @@ def make_server(
                     "/api/try/stop": lambda: controller.trial.stop(),
                     "/api/tickets/add": lambda: controller.add_ticket(body),
                     "/api/tickets/retry": lambda: controller.retry(str(body["key"])),
-                    "/api/tickets/approve": lambda: controller.approve(str(body["key"])),
+                    "/api/tickets/approve": lambda: controller.approve(
+                        str(body["key"]), str(body.get("verification", ""))
+                    ),
+                    "/api/tickets/send": lambda: controller.send(
+                        str(body["key"]), str(body.get("verification", ""))
+                    ),
+                    "/api/tickets/reject": lambda: controller.reject(str(body["key"])),
+                    "/api/tickets/check-again": lambda: controller.check_again(str(body["key"])),
                     "/api/tickets/draft": lambda: controller.draft_ticket(
                         str(body["template"]), str(body["lane"]), str(body.get("idea", ""))
                     ),

@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.factory.app_ui.controller import Controller  # noqa: E402
 from tools.factory.config import load_config  # noqa: E402
-from tools.factory.engine import LOCAL_APPROVAL_PREFIX, Dispatcher  # noqa: E402
+from tools.factory.engine import Dispatcher  # noqa: E402
 from tools.factory.new_project import DONE  # noqa: E402
 from tools.tests.support.new_project import PYTHON, WithFakeAI  # noqa: E402
 
@@ -81,12 +81,14 @@ class OneAI(WithFakeAI):
         self.assertEqual(dispatcher.step("fake"), "review")
         rows = {row["key"]: row for row in controller.board()}
         impl, tests = keys
-        self.assertFalse(rows[impl]["can_approve"])
-        self.assertTrue(rows[tests]["can_approve"] and rows[tests]["approves_locally"])
+        self.assertEqual(rows[impl]["approved_with"], tests)  # approved together with its tests
+        self.assertTrue(rows[tests]["can_merge"])
+        self.assertFalse(rows[tests]["can_send"])  # nowhere to send it: it stays on this computer
 
         # 5. Approving adds exactly the checked commit to the project, nothing is sent anywhere.
         checked = next(t for t in controller.queue.tickets() if t.key == tests).ready_commit
-        self.assertTrue(controller.approve(tests).startswith(LOCAL_APPROVAL_PREFIX))
+        verification = rows[tests]["verification"]["id"]
+        self.assertEqual(controller.approve(tests, verification), checked)
         main = subprocess.run(["git", "rev-parse", "main"], cwd=folder, capture_output=True,
                               text=True, check=True).stdout.strip()
         self.assertEqual(main, checked)

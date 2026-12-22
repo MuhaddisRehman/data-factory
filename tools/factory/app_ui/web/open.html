@@ -38,7 +38,7 @@
       <p class="field-hint open-hint" role="status" aria-live="polite">Pick the folder, or paste its full path.</p>
       <button type="submit" class="button primary large">Open</button>
     </form>
-    <form class="set-up-project" hidden>
+    <form class="set-up-project" autocomplete="off" hidden>
       <h2>Set up <span class="set-up-name">this project</span></h2>
       <p class="open-lede">Tell Handoff how to check the work in it. It runs these on a clean copy of the project now,
         before any AI works on it, and keeps them in its own settings, not in the project.</p>
@@ -61,7 +61,7 @@
 
   <section class="new-project" id="new-project" hidden>
     <h2>Start a new project</h2>
-    <form class="new-project-form">
+    <form class="new-project-form" autocomplete="off">
       <fieldset class="get-ready">
         <legend>Get ready</legend>
         <p class="ready-git" role="status" aria-live="polite"></p>
@@ -100,7 +100,7 @@
         <button type="button" class="button new-recheck">Check again</button>
       </div>
       <pre class="new-output" hidden></pre>
-      <form class="new-proposal" hidden>
+      <form class="new-proposal" autocomplete="off" hidden>
         <div class="proposal-summary"></div>
         <p class="open-lede">None of the commands Handoff will use have run yet. They run only after you approve them,
           on a clean copy of the project. You can change them first.</p>

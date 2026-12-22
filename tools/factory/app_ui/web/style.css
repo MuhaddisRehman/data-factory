@@ -1016,6 +1016,16 @@ body[data-view="control"] .main { overflow: hidden; }
 .ticket-summary { font-weight: 550; font-size: 13px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 .ticket-note { color: var(--muted); font-size: 12px; padding: 6px 8px; border-radius: 7px; background: var(--surface-3); overflow-wrap: anywhere; }
 .ticket .button.small { justify-self: start; }
+.ticket-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.evidence { display: grid; gap: 4px; padding: 6px 8px; border-radius: 7px; background: var(--surface-3); font-size: 12px; }
+.evidence-head { margin: 0; color: var(--text-2); }
+.evidence-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.evidence-checks li { display: grid; grid-template-columns: auto 1fr; gap: 6px; align-items: baseline; }
+.evidence-checks .check-name { font-weight: 600; }
+.evidence-checks .is-passed .check-name { color: var(--good); }
+.evidence-checks .is-failed .check-name { color: var(--bad); }
+.evidence-checks .check-line { color: var(--muted); overflow-wrap: anywhere; font-family: var(--mono, monospace); font-size: 11px; }
+.evidence-hint { margin: 0; color: var(--muted); font-size: 12px; }
 
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .pill {
@@ -1557,7 +1567,15 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
 }
 
 /* ================================================================ opening a project */
-.open-page { max-width: 640px; margin: 0 auto; padding: 72px 32px; display: grid; gap: 16px; }
+.open-page { max-width: 640px; width: 100%; margin: 0 auto; padding: 72px 32px; display: grid; gap: 16px; }
+/* The app's shell keeps the page still and scrolls its panels; the opening page has no panels, so the
+   page itself scrolls, and it narrows to fit a small window. */
+body[data-view="open"] { display: block; overflow-y: auto; }
+@media (max-width: 560px) {
+  .open-page { padding: 28px 16px; }
+  .path-row { flex-wrap: wrap; }
+  .path-row .button { flex: 1 0 auto; }
+}
 .open-page h1 { font-size: 26px; margin: 0; }
 .open-lede { color: var(--text-2); margin: 0; }
 .open-project { display: grid; gap: 10px; justify-items: start; }
