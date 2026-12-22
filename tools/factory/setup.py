@@ -201,22 +201,51 @@ def ensure_local_settings(root: Path) -> bool:
 
 
 # ---------------------------------------------------------------------- checks
-def read_tests(root: Path) -> dict[str, Any]:
+def shared_tests_root() -> Path:
+    """Where test results are kept for every project: the folder the opening page tests AIs in. A
+    result counts only for the exact command it tested (is_tested_command), so an AI tested before
+    a project existed is ready in it, and one tested in a project is ready on the opening page."""
+    return settings_folder() / FIRST_RUN_FOLDER
+
+
+def _read_tests_file(root: Path) -> dict[str, Any]:
     try:
-        return json.loads((root / TESTS_FILE).read_text(encoding="utf-8"))
+        data = json.loads((root / TESTS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: result for name, result in data.items() if isinstance(result, dict)}
+
+
+def read_tests(root: Path) -> dict[str, Any]:
+    """The newest test result of each AI, from this folder and from the shared results. A shared
+    result for another command says nothing about this folder's own, so it doesn't replace it."""
+    merged = _read_tests_file(root)
+    for name, result in _read_tests_file(shared_tests_root()).items():
+        own = merged.get(name)
+        is_same_command = own is not None and own.get("command") == result.get("command")
+        is_newer = own is not None and str(result.get("at", "")) > str(own.get("at", ""))
+        if own is None or (is_same_command and is_newer):
+            merged[name] = result
+    return merged
 
 
 def save_test(root: Path, lane_name: str, is_passed: bool, command: list[str]) -> None:
-    results = read_tests(root)
-    results[lane_name] = {
+    result = {
         "is_passed": is_passed,
-        "at": time.strftime("%Y-%m-%d %H:%M"),
+        "at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "command": command,
     }
+    _write_test(root, lane_name, result)
+    with contextlib.suppress(OSError):  # the project's own copy is what counts there
+        _write_test(shared_tests_root(), lane_name, result)
+
+
+def _write_test(root: Path, lane_name: str, result: dict[str, Any]) -> None:
+    results = _read_tests_file(root) | {lane_name: result}
     path = root / TESTS_FILE
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 

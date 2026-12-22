@@ -24,6 +24,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -512,16 +513,13 @@ AI_FIELDS = (  # what the page needs to show one AI and its next step
 )
 
 
-def ai_view(name: str, lane: dict[str, Any], project: Path | None = None) -> dict[str, Any]:
+def ai_view(name: str, lane: dict[str, Any]) -> dict[str, Any]:
     """One AI as the opening page shows it. It is asked whether it is signed in the same way the
-    Set up page asks, in Handoff's own first-run folder, never in a project. With a project open,
-    Test it keeps its result there, so the newer of the two results counts."""
+    Set up page asks, in Handoff's own first-run folder, never in a project."""
     from .setup import first_run_config, is_ready_view, read_tests, tool_view
 
     root = Path(first_run_config()["root"])
-    results = [read_tests(folder).get(name) for folder in (root, project) if folder]
-    newest = max((result for result in results if result), key=lambda r: r["at"], default=None)
-    view = tool_view(root, name, lane, {name: newest} if newest else {})
+    view = tool_view(root, name, lane, read_tests(root))
     return {
         **{key: view.get(key, "") for key in AI_FIELDS},
         "help_url": safe_link(view.get("help_url")),
@@ -538,11 +536,11 @@ def ai_choices(lanes: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         return list(pool.map(lambda item: ai_view(*item), lanes.items()))
 
 
-def ai_problem(name: str, lane: dict[str, Any], project: Path | None = None) -> str:
+def ai_problem(name: str, lane: dict[str, Any]) -> str:
     """Why this AI can't write a project now, or "". Asked again when a start begins, since the
     page's list may be old. One whose sign-in can't be confirmed must have passed the test."""
     refresh_path()
-    view = ai_view(name, lane, project)
+    view = ai_view(name, lane)
     if view["problem"]:
         return view["problem_detail"] or view["problem"]
     if not view["is_ready"]:
@@ -563,9 +561,13 @@ def default_parent() -> Path:
     return Path.home() / DEFAULT_PARENT_NAME
 
 
+GIT_LINUX_HINT = "On Linux, install the git package from your system's app store or package manager."
+
+
 def git_view() -> dict[str, Any]:
     refresh_path()
-    return {"is_found": shutil.which("git") is not None, "url": GIT_DOWNLOAD}
+    hint = GIT_LINUX_HINT if sys.platform.startswith("linux") else ""
+    return {"is_found": shutil.which("git") is not None, "url": GIT_DOWNLOAD, "hint": hint}
 
 
 def prepare_personal_settings(folder: Path, ai: str, should_use_ai: bool) -> None:
@@ -629,10 +631,8 @@ class NewProjects:
         self,
         lanes: dict[str, Any] | None = None,
         spawn: Spawn | None = None,
-        project: Path | None = None,
     ) -> None:
         self.lanes = lanes if lanes is not None else DEFAULT_LANES
-        self.project = project  # the project open now, if any
         self._spawn = spawn or (lambda work: threading.Thread(target=work, daemon=True).start())
         self._lock = threading.Lock()
         self._starts: dict[str, dict[str, Any]] = {}
@@ -726,7 +726,7 @@ class NewProjects:
 
     def _check_ai(self, name: str, lane: dict[str, Any]) -> None:
         try:
-            view = ai_view(name, lane, self.project)
+            view = ai_view(name, lane)
         except Exception as error:  # one broken tool must not hide the others
             view = {"name": name, "label": name, "plan": "", "problem": "Can't check",
                     "problem_detail": str(error), "is_ready": False, "is_checking": False}
@@ -794,7 +794,7 @@ class NewProjects:
         lane = self.lanes.get(ai)
         if not lane:
             raise ProjectError("Choose one of your AI tools.")
-        if problem := ai_problem(ai, lane, self.project):
+        if problem := ai_problem(ai, lane):
             raise ProjectError(f"{problem} Choose another AI, or set this one up first.")
         refresh_path()
         if shutil.which("git") is None:

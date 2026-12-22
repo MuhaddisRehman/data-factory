@@ -220,7 +220,7 @@ function mountNewProject(page, showSection) {
             gitRow.append(element("span", "good", "Git ✓ found"));
         } else {
             gitRow.append(element("span", "bad", "Git isn't installed. "), externalLink(choices.git.url, "Get Git"),
-                " — install it, then press Check again.");
+                ` — install it, then press Check again. ${choices.git.hint || ""}`);
         }
         const ai = choices.ais.find(each => each.name === chosenAi);
         form.querySelector(".chosen-ai").textContent = ai ? ai.label : "this AI";

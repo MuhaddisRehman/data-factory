@@ -71,6 +71,13 @@ class LocalApproval(SavingWorkCase):
         self.assertEqual((self.project / "readme.txt").read_text(), "edited by hand\n")
         self.assertEqual(self.ticket().status, "review")
 
+    def test_new_files_the_person_made_do_not_block_it(self):
+        self.run_agent(WRITE, remote=LOCAL)
+        (self.project / "notes.txt").write_text("mine\n")
+        self.controller().approve("T-1")
+        self.assertEqual(self.head(), self.ticket().ready_commit)
+        self.assertEqual((self.project / "notes.txt").read_text(), "mine\n")
+
     def test_with_another_branch_open_only_main_moves(self):
         self.run_agent(WRITE, remote=LOCAL)
         self.git("switch", "-q", "-c", "mine")

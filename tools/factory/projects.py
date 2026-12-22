@@ -212,7 +212,7 @@ class ProjectSwitcher:
         if self._new_projects is None:
             from .new_project import NewProjects
 
-            self._new_projects = NewProjects(project=self.current)
+            self._new_projects = NewProjects()
         return self._new_projects
 
     def _refuse_while_busy(self) -> None:

@@ -33,9 +33,8 @@ class FreshPath(WithSettingsFolder):
         home = self.scratch / "person"
         (home / ".local" / "bin").mkdir(parents=True)
         fresh = paths.fresh_path("/usr/bin:/bin", home, is_windows=False)
-        self.assertEqual(
-            fresh.split(":"), ["/usr/bin", "/bin", str(home / ".local" / "bin")]
-        )
+        # compared whole: on Windows the scratch folder's own path holds a colon (C:\\...)
+        self.assertEqual(fresh, f"/usr/bin:/bin:{home / '.local' / 'bin'}")
 
     def test_adds_the_registry_path_on_windows_once(self):
         home = self.scratch / "person"
@@ -79,7 +78,7 @@ class Installers(WithSettingsFolder):
             mock.patch.object(setup, "system_key", return_value="posix"),
         ):
             command = setup.installer_command(setup.CATALOG["claude"])
-        self.assertTrue(command[0].endswith(("bash", "bash.cmd")))
+        self.assertTrue(command[0].lower().endswith(("bash", "bash.cmd")))
         self.assertEqual(command[-1], "curl -fsSL https://claude.ai/install.sh | bash")
 
     @unittest.skipUnless(shutil.which("bash") and shutil.which("curl"), "needs bash and curl")
@@ -226,10 +225,31 @@ class CheckingTheAIs(WithFakeAI):
         project = self.scratch / "open-project"
         project.mkdir()
         setup.save_test(project, "untested", True, command)
-        starts = NewProjects(
-            lanes={"untested": {"command": command}}, spawn=lambda work: work(), project=project
-        )
+        starts = NewProjects(lanes={"untested": {"command": command}}, spawn=lambda work: work())
         self.assertTrue(starts.choices()["ais"][0]["is_ready"])
+
+    def test_a_test_passed_before_any_project_counts_in_a_project_for_the_same_command(self):
+        command = ["claude", "-p", "{prompt}"]
+        setup.save_test(Path(setup.first_run_config()["root"]), "claude", True, command)
+        result = setup.read_tests(self.scratch / "a-project")["claude"]
+        self.assertTrue(setup.is_tested_command({"command": command}, result))
+        self.assertFalse(setup.is_tested_command({"command": ["other"]}, result))
+
+    def test_a_test_of_another_command_elsewhere_leaves_a_projects_own_result(self):
+        project = self.scratch / "a-project"
+        with mock.patch.object(setup.time, "strftime", return_value="2026-12-01 10:00:00"):
+            setup.save_test(project, "claude", True, ["claude"])
+        with mock.patch.object(setup.time, "strftime", return_value="2026-12-02 10:00:00"):
+            setup.save_test(self.scratch / "other", "claude", False, ["claude", "--other"])
+        self.assertTrue(setup.read_tests(project)["claude"]["is_passed"])
+
+    def test_the_newest_test_result_counts(self):
+        project = self.scratch / "a-project"
+        with mock.patch.object(setup.time, "strftime", return_value="2026-12-01 10:00:00"):
+            setup.save_test(project, "claude", True, ["claude"])
+        with mock.patch.object(setup.time, "strftime", return_value="2026-12-02 10:00:00"):
+            setup.save_test(Path(setup.first_run_config()["root"]), "claude", False, ["claude"])
+        self.assertFalse(setup.read_tests(project)["claude"]["is_passed"])
 
 
 class LeavingWhileAnAIWrites(WithFakeAI):
