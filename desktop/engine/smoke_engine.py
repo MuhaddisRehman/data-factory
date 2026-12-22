@@ -8,6 +8,7 @@
 4. Closing its stdin, as the app does on quit, stops it.
 5. A Git project with no factory.yaml asks to be set up; setting it up proves its check on a clean
    copy, keeps the settings outside the project and restarts onto it.
+6. `setup` does the same from the command line, for a person's own AI, and Handoff then opens it.
 
 Uses a throwaway settings folder and project, and needs only Git and Python's standard library.
 """
@@ -124,6 +125,20 @@ def main() -> None:
     process, address = start(engine, environment)
     status, data = call(address, "GET", "/api/state")
     expect(json.loads(data).get("project") == plain.name, "it opens the set-up repo")
+    if process.stdin:
+        process.stdin.close()
+    expect(process.wait(EXIT_SECONDS) == 0, "it stops again")
+
+    # `setup`: the command a person's own AI runs, from the same program the installer put on disk.
+    described = subprocess.run([engine, "setup"], env=environment, capture_output=True, text=True)
+    expect(described.returncode == 0 and "Git: ready" in described.stdout, "setup describes the PC")
+    other = make_project(scratch, "ai project", has_settings=False)
+    command = [engine, "setup", "--project", str(other), "--check", "git --version"]
+    result = subprocess.run(command, env=environment, capture_output=True, text=True)
+    expect(result.returncode == 0, f"setup sets a project up ({result.stdout[-300:]!r})")
+    process, address = start(engine, environment)
+    status, data = call(address, "GET", "/api/state")
+    expect(json.loads(data).get("project") == other.name, "Handoff opens the project it set up")
     if process.stdin:
         process.stdin.close()
     expect(process.wait(EXIT_SECONDS) == 0, "it stops again")

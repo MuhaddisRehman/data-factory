@@ -145,6 +145,9 @@ for features. They start after P4, not at the end.
   write code and use Jira.
 - **Install:** one Windows download. Unsigned at first, so Windows warns on first open; the invite
   shows what to press. Tried on a clean Windows machine before it is sent.
+- **They let their own AI do the setup** (seen with the first tester, reported 2026-12-22: Claude did
+  it from the start). So setup must also work for an AI: one page of instructions
+  (`docs/SET_UP_WITH_AI.md`) and one command (`data-factory setup`) with the same rules as the app.
 - **Their own repositories:** they will probably open existing projects, so P3 does "open a folder"
   before templates. Nothing changes their main branch until they approve. The code diff is one click
   from the preview.

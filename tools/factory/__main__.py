@@ -2,6 +2,7 @@
 
     data-factory demo                 # try it: simulated lanes on a throwaway copy, no subscription
     data-factory doctor               # one-time setup check; creates your lanes.local.yaml
+    data-factory setup                # for your AI: what this computer has, then set a project up
     data-factory plan                 # what each lane would do now, and why tickets are blocked
     data-factory run                  # run all enabled lanes until Ctrl+C
     data-factory run --once           # work until every lane is idle, then exit
@@ -198,6 +199,14 @@ def main() -> None:
     sub.add_parser("status")
     sub.add_parser("stats")
     sub.add_parser("doctor")
+    setup = sub.add_parser("setup", help="set a project up from the command line, e.g. by your own AI")
+    setup.add_argument("--project", type=Path, help="project folder (none: only say what this computer has)")
+    for option, text in (("--check", "a command that checks the project, such as 'npm test'"),
+                         ("--prepare", "a command a fresh copy needs first, such as 'npm ci'"),
+                         ("--tests", "pattern for its test files, such as 'tests/*'"),
+                         ("--protect", "pattern for files that change how the checks run"),
+                         ("--use", "an AI to turn on, such as claude")):
+        setup.add_argument(option, action="append", default=[], help=f"{text} (can be repeated)")
     demo = sub.add_parser("demo", help="simulated lanes on a throwaway copy; no subscription needed")
     demo.add_argument("--dir", type=Path, default=None, help="empty folder to build the demo in")
     demo.add_argument("--app", action="store_true", help="open the app over the demo")
@@ -227,6 +236,14 @@ def main() -> None:
     if args.command == "doctor":
         from tools import doctor
         raise SystemExit(doctor.main())
+    if args.command == "setup":
+        import sys
+
+        from .setup_command import run as run_setup
+
+        if hasattr(sys.stdout, "reconfigure"):  # a check may print what a Windows console can't show
+            sys.stdout.reconfigure(errors="replace")
+        raise SystemExit(run_setup(args.project, args.check, args.prepare, args.tests, args.protect, args.use))
     if args.command == "gate":
         from tools import gate as gate_module
         raise SystemExit(gate_module.main(args.gate_args))
