@@ -1335,7 +1335,7 @@ td > .badge:first-child { margin-left: 0; }
 .field-hint { color: var(--muted); font-size: 12px; }
 .field-hint.bad { color: var(--bad); font-weight: 550; }
 
-input:not([type="checkbox"]),
+input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
   width: 100%;
@@ -1350,7 +1350,7 @@ textarea {
 }
 textarea { resize: vertical; min-height: 70px; line-height: 1.5; }
 select { height: 34px; }
-input:not([type="checkbox"]):focus,
+input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
 #nt-idea { font-size: 14px; }
@@ -1579,4 +1579,56 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
 .set-up-project .field { width: 100%; }
 .set-up-project h2 { font-size: 18px; margin: 0; }
 .set-up-project textarea { width: 100%; font-family: var(--font-mono, monospace); }
+.new-project { display: grid; gap: 14px; margin-top: 8px; }
+.new-project[hidden], .new-progress[hidden], .new-project form[hidden] { display: none; }
+.new-project h2 { font-size: 18px; margin: 0; }
+.new-project-form, .new-proposal, .new-identity { display: grid; gap: 12px; justify-items: start; }
+.new-project .field { width: 100%; }
+.new-project textarea { width: 100%; font-family: var(--font-mono, monospace); }
+.new-progress { display: grid; gap: 12px; }
+.new-progress h3 { margin: 0; }
+.new-program-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.new-program-list .found { color: var(--good); }
+.new-program-list .missing { color: var(--bad); font-weight: 550; }
+.new-output { max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px;
+  padding: 10px; border-radius: 6px; background: var(--bad-bg); margin: 0; }
+.new-output[hidden], .new-summary[hidden], .new-programs[hidden] { display: none; }
+.new-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.start-new-link { display: inline-block; margin-top: 10px; text-decoration: none; }
 .set-up-hint { white-space: pre-wrap; }
+.try-panel { margin: 0 0 14px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; display: grid; gap: 8px; }
+.try-panel[hidden] { display: none; }
+.try-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.try-head #try-message { flex: 1; color: var(--muted); }
+.try-output { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; margin: 0; }
+.back-to-current { justify-self: start; color: var(--muted); text-decoration: none; }
+.back-to-current[hidden], .open-existing[hidden], .get-ready[hidden] { display: none; }
+.open-existing { display: grid; gap: 14px; }
+.path-choice { display: flex; gap: 10px; flex-wrap: wrap; }
+.get-ready { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; }
+.get-ready-head { display: flex; justify-content: space-between; align-items: center; }
+.get-ready h2 { font-size: 16px; margin: 0; }
+.git-row .good, .ai-status.good { color: var(--good); font-weight: 550; }
+.git-row .bad, .approval-summary .bad { color: var(--bad); font-weight: 550; }
+.ai-cards { display: grid; gap: 8px; }
+.ai-card { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; cursor: default; }
+.ai-card.is-ready { cursor: pointer; }
+.ai-card.is-chosen { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 25%, transparent); }
+.ai-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ai-who { display: grid; flex: 1; min-width: 180px; }
+.ai-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ai-code { display: flex; gap: 8px; }
+.ai-code input { flex: 1; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; }
+.new-stages { display: flex; gap: 6px 22px; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; counter-reset: stage; color: var(--muted); }
+.new-stages li { counter-increment: stage; }
+.new-stages li::before { content: counter(stage) ". "; }
+.new-stages .is-done { color: var(--good); }
+.new-stages .is-current { color: var(--text); font-weight: 600; }
+.approval-summary { display: grid; gap: 4px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
+.approval-summary p { margin: 0; }
+.advanced summary { cursor: pointer; color: var(--muted); }
+.advanced[open] { display: grid; gap: 12px; }
+.new-elapsed[hidden] { display: none; }
+.ai-card input[type=radio], .check-row input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.ai-card .ai-note, .ai-card > a { padding-left: 26px; }

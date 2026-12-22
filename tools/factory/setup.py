@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import copy
 import json
 import os
 import re
@@ -25,7 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import LOCAL_FILE, save_setting
+from .config import LOCAL_FILE, save_setting, settings_folder
+from .default_lanes import DEFAULT_LANES
 from .engine import (
     SIGNED_OUT_PATTERN,
     docker_command,
@@ -34,6 +36,7 @@ from .engine import (
     why_unavailable,
 )
 from .model import matches_limit
+from .paths import refresh_path
 from .usage import limit_text
 
 STATUS_TIMEOUT_SECONDS = 30
@@ -73,9 +76,27 @@ lanes:
 """
 
 
+# The vendors' own installers, word for word from their install pages (checked 2026-12-21). They are
+# fixed here and reviewed like code: a request only names an AI, and a model never writes one. None
+# asks for administrator rights; each installs for this user only.
+POSIX_SHELL = "bash"
+WINDOWS_SHELL = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command")
+
+
+def _posix_installer(script_url: str, shell: str = "bash") -> tuple[str, ...]:
+    # pipefail: without it a failed download counts as success, since the shell got nothing to run
+    return (POSIX_SHELL, "-o", "pipefail", "-c", f"curl -fsSL {script_url} | {shell}")
+
+
+def _windows_installer(script_url: str) -> tuple[str, ...]:
+    return (*WINDOWS_SHELL, f"irm {script_url} | iex")
+
+
 @dataclass(frozen=True)
 class Tool:
-    """One known AI tool. `status` exits 0 when signed in; `sign_in` prints a browser address."""
+    """One known AI tool. `status` exits 0 when signed in; `sign_in` prints a browser address.
+    `installers` holds the vendor's own installer per system ("posix" or "windows"); npm is the
+    fallback when there is none."""
 
     label: str
     plan: str  # what the person needs to have
@@ -84,6 +105,8 @@ class Tool:
     status: tuple[str, ...] = ()
     sign_in: tuple[str, ...] = ()
     can_paste_code: bool = False
+    installers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    is_status_exit_code: bool = False  # True: `status` exits non-zero exactly when signed out
 
 
 CATALOG: dict[str, Tool] = {
@@ -92,6 +115,10 @@ CATALOG: dict[str, Tool] = {
         plan="Uses your Claude plan",
         help_url="https://code.claude.com/docs/en/setup",
         npm_package="@anthropic-ai/claude-code",
+        installers={
+            "posix": _posix_installer("https://claude.ai/install.sh"),
+            "windows": _windows_installer("https://claude.ai/install.ps1"),
+        },
         status=("claude", "auth", "status"),
         sign_in=("claude", "auth", "login"),
         can_paste_code=True,
@@ -101,20 +128,30 @@ CATALOG: dict[str, Tool] = {
         plan="Uses your ChatGPT plan",
         help_url="https://developers.openai.com/codex/cli",
         npm_package="@openai/codex",
+        installers={
+            "posix": _posix_installer("https://chatgpt.com/codex/install.sh", "sh"),
+            "windows": _windows_installer("https://chatgpt.com/codex/install.ps1"),
+        },
         status=("codex", "login", "status"),
         sign_in=("codex", "login"),
     ),
     "antigravity": Tool(
         label="Google Antigravity",
-        plan="Uses your Google account",
+        plan="Uses your Google account, including Google AI Pro and Ultra",
         help_url="https://antigravity.google/docs/getting-started",
-        status=("agy", "models"),
-        sign_in=("agy", "-p", "Reply with: ready"),
+        installers={
+            "posix": _posix_installer("https://antigravity.google/cli/install.sh"),
+            "windows": _windows_installer("https://antigravity.google/cli/install.ps1"),
+        },
+        status=("agy", "login", "--status"),  # exits 0 when signed in, 1 otherwise
+        is_status_exit_code=True,
+        sign_in=("agy", "login", "--no-browser"),  # prints the address, then takes the code
         can_paste_code=True,
     ),
     "gemini": Tool(
         label="Gemini CLI",
-        plan="Uses your Google account or API key",
+        # Google moved personal plans (free, AI Pro, Ultra) to Antigravity on 2026-06-18.
+        plan="For Gemini Code Assist Standard or Enterprise, or an API key",
         help_url="https://github.com/google-gemini/gemini-cli",
         npm_package="@google/gemini-cli",
     ),
@@ -126,7 +163,27 @@ CATALOG: dict[str, Tool] = {
 }
 
 
+FIRST_RUN_FOLDER = "first-run"  # in Handoff's settings folder: AIs set up before any project
+
+
 # ---------------------------------------------------------------------- settings
+def first_run_config() -> dict[str, Any]:
+    """The AIs Handoff knows, for setting them up before any project is open. Sign-in and status
+    commands run in a folder of Handoff's own, and test results are kept there: never in the
+    person's home folder or in a project."""
+    root = settings_folder() / FIRST_RUN_FOLDER
+    root.mkdir(parents=True, exist_ok=True)
+    return {"root": str(root), "lanes": copy.deepcopy(DEFAULT_LANES)}
+
+
+def is_ready_view(view: dict[str, Any]) -> bool:
+    """Whether an AI can be trusted with work: nothing wrong with it, and either its own status
+    command says it is signed in or it passed Handoff's test. A tool that can't say whether it is
+    signed in must pass the test first."""
+    is_confirmed = view.get("signed_in") == "yes" or bool(view.get("is_tested"))
+    return not view.get("problem") and is_confirmed
+
+
 def git_user_name(root: Path) -> str:
     code, out = run_cmd(["git", "config", "user.name"], root, STATUS_TIMEOUT_SECONDS)
     return out.strip() if code == 0 and out.strip() else "my-machine"
@@ -170,7 +227,28 @@ def sign_in_state(tool: Tool | None, root: Path) -> str:
     code, out = run_cmd(list(tool.status), root, STATUS_TIMEOUT_SECONDS)
     if SIGNED_OUT_PATTERN.search(out):
         return "no"
-    return "yes" if code == 0 else "unknown"
+    if code == 0:
+        return "yes"
+    is_answer = code not in (124, 127)  # not a timeout, and the program was there
+    return "no" if tool.is_status_exit_code and is_answer else "unknown"
+
+
+def system_key() -> str:
+    return "windows" if os.name == "nt" else "posix"
+
+
+def installer_command(tool: Tool) -> list[str]:
+    """How to install `tool` here: the vendor's own installer when this computer can run it, else
+    npm, else [] (the person follows the install guide)."""
+    native = tool.installers.get(system_key())
+    if native:
+        needs = ["powershell"] if native[0] == "powershell" else [native[0], "curl"]
+        if all(shutil.which(program) for program in needs):
+            return [shutil.which(native[0]) or native[0], *native[1:]]
+    npm = shutil.which("npm")
+    if tool.npm_package and npm:
+        return [npm, "install", "-g", tool.npm_package]
+    return []
 
 
 def is_tested_command(lane: dict[str, Any], test: dict[str, Any] | None) -> bool:
@@ -241,8 +319,8 @@ def tool_view(root: Path, lane_name: str, lane: dict[str, Any], tests: dict[str,
         "is_enabled": bool(lane.get("enabled")),
         "is_installed": is_installed,
         "signed_in": signed_in,
-        "can_install": bool(tool and tool.npm_package and shutil.which("npm")),
-        "needs_node": bool(tool and tool.npm_package and not shutil.which("npm")),
+        "can_install": bool(tool and installer_command(tool)),
+        "needs_node": bool(tool and tool.npm_package and not installer_command(tool)),
         "can_sign_in": bool(tool and tool.sign_in) and not is_docker,
         "can_paste_code": bool(tool and tool.can_paste_code),
         "test": test,
@@ -265,6 +343,7 @@ def github_state(root: Path) -> dict[str, Any]:
 
 
 def setup_view(config: dict[str, Any]) -> dict[str, Any]:
+    refresh_path()
     root = Path(config["root"])
     tests = read_tests(root)
     lanes = config.get("lanes") or {}
@@ -396,20 +475,24 @@ class SetupJobs:
             return job
 
     def install(self, lane_name: str) -> None:
+        """Runs the catalog's installer for this AI, only because the person pressed Install. It
+        never asks for administrator rights: an installer that needs them fails, and the page
+        points to the install guide."""
         tool = CATALOG.get(lane_name)
-        npm = shutil.which("npm")
-        if not tool or not tool.npm_package:
+        if not tool or not (tool.npm_package or tool.installers):
             raise ValueError("This AI cannot be installed from here.")
-        if not npm:
-            raise RuntimeError("Install Node.js first, then come back.")
+        refresh_path()
+        command = installer_command(tool)
+        if not command:
+            raise RuntimeError("Install Node.js first, then come back, or use the install guide.")
         job = self._begin(lane_name, "install", f"Installing {tool.label}…")
-        command = [npm, "install", "-g", tool.npm_package]
         self._spawn(job, command, lambda: self._after_install(lane_name, tool, job))
 
     def _after_install(self, lane_name: str, tool: Tool, job: Job) -> tuple[bool, str]:
         if job.process and job.process.returncode == 0:
+            refresh_path()  # the installer may have added a folder Handoff didn't have
             if shutil.which(self.config["lanes"][lane_name]["command"][0]):
-                return True, f"{tool.label} is installed."
+                return True, f"{tool.label} is installed. Sign in next."
             return (
                 False,
                 "Installed. Close Handoff and open it again to use it.",
@@ -422,6 +505,7 @@ class SetupJobs:
         tool = CATALOG.get(lane_name)
         if not tool or not tool.sign_in:
             raise ValueError("This AI cannot be signed in from here.")
+        refresh_path()
         program = shutil.which(tool.sign_in[0])
         if not program:
             raise RuntimeError(f"Install {tool.label} first.")

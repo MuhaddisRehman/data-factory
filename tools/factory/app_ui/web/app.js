@@ -50,6 +50,8 @@ const MOMENT_KINDS = [
     { name: "nothing", pattern: /attempt \d+: no changes$/, tone: "bad", icon: "cross" },  // said done, changed nothing
     { name: "passed", pattern: /gates passed/, tone: "good", icon: "check" },
     { name: "review", pattern: /-> review/, tone: "good", icon: "flag" },
+    { name: "approved", pattern: /approved and (sent|added) /, tone: "good", icon: "check" },
+    { name: "requeued", pattern: /put back in the queue/, tone: "neutral", icon: "route" },
     { name: "built", pattern: /built; waiting/, tone: "good", icon: "box" },
     { name: "needs", pattern: /-> needs_human/, tone: "bad", icon: "alert" },
     { name: "claimed", pattern: /claimed /, tone: "info", icon: "arrow" },
@@ -74,6 +76,7 @@ const $ = selector => document.querySelector(selector);
 const renderedHtml = new WeakMap();
 const app = {
     data: null,
+    staleApprovals: new Set(),  // tickets whose approval failed because main moved on
     history: null,
     historyFetchedAt: 0,
     laneColours: {},
@@ -422,7 +425,8 @@ function ticketCard(ticket) {
     const owner = ticket.claimed_lane || ticket.lane || "";
     const handoffLane = ticket.resume_branch ? laneFromBranch(ticket.resume_branch) || "another AI" : "";
     const blocked = ticket.blocked || [];
-    const canRetry = ticket.status === "needs_human" || (ticket.status === "in_progress" && !isRunning);
+    const isStale = app.staleApprovals.has(ticket.key) && ticket.status === "review";
+    const canRetry = ticket.status === "needs_human" || (ticket.status === "in_progress" && !isRunning) || isStale;
     const kind = ticket.kind || "impl";
     const difficulty = ticket.difficulty || "";
     const tags = [
@@ -443,11 +447,15 @@ function ticketCard(ticket) {
         ${blocked.length ? `<ul class="blocked">${blocked.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
         ${ticket.published ? `<p class="ticket-note">Approved. ${/^https:\/\//.test(ticket.published)
             ? `<a href="${esc(ticket.published)}" target="_blank" rel="noreferrer">Open the pull request</a>`
+            : ticket.status === "done" ? `${esc(ticket.published)}.`
             : `Sent as ${esc(ticket.published)}; open its pull request on GitHub.`}</p>` : ""}
         ${ticket.note && !ticket.published ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
-        ${ticket.can_approve ? `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
-            title="Uploads this change and opens a pull request">Approve and send to GitHub</button>` : ""}
-        ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">Put back in the queue</button>` : ""}
+        ${ticket.can_approve && !isStale ? (ticket.approves_locally
+            ? `<button type="button" class="button small primary" data-approve="${esc(ticket.key)}"
+                title="Adds exactly the checked change to your project on this computer">Approve: add to my project</button>`
+            : `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
+                title="Uploads this change and opens a pull request">Approve and send to GitHub</button>`) : ""}
+        ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">${isStale ? "Redo it on the new version" : "Put back in the queue"}</button>` : ""}
     </article>`;
 }
 
@@ -1010,6 +1018,7 @@ async function refresh() {
     renderLog(data.log);
     renderLanding(data);
     updateSetup(data);
+    renderTry(data.try);
     fillSelect($("#nt-template"), data.templates);
     // Only AIs that are on and can work are offered for drafting.
     fillSelect($("#nt-lane"), data.lanes.filter(isUsable).map(lane => lane.name));
@@ -1017,6 +1026,27 @@ async function refresh() {
         ? "Another AI writes its tests once this is built."
         : "The same AI writes its tests once this is built. Turn on a second AI for an independent check.";
     if (app.view !== "control") refreshHistory();
+}
+
+// ------------------------------------------------------------------ try it
+const TRY_ACTIVE = ["setting_up", "running"];
+
+function renderTry(trying) {
+    const canTry = Boolean(trying?.can_try);
+    const isActive = canTry && TRY_ACTIVE.includes(trying.state);
+    $("#try-it").hidden = !canTry;
+    $("#try-it").disabled = isActive;
+    $("#try-it").title = canTry ? `Runs ${trying.command} in your project folder` : "";
+    if (isActive) app.isTryShown = true;
+    $("#try-panel").hidden = !canTry || !app.isTryShown || trying.state === "idle";
+    if (!canTry) return;
+    $("#try-message").textContent = trying.message;
+    $("#try-stop").hidden = !isActive;
+    const output = $("#try-output");
+    if (output.textContent !== trying.output) {
+        output.textContent = trying.output;
+        output.scrollTop = output.scrollHeight;
+    }
 }
 
 function runAction(path) {
@@ -1033,6 +1063,9 @@ function bindEvents() {
     $("#landing-open-top").addEventListener("click", () => showView(hasNoAi() ? "setup" : "control"));
     $("#landing-write").addEventListener("click", openComposer);
     $("#onboarding-new").addEventListener("click", openComposer);
+    $("#try-it").addEventListener("click", () => { app.isTryShown = true; runAction("/api/try/start"); });
+    $("#try-stop").addEventListener("click", () => runAction("/api/try/stop"));
+    $("#try-close").addEventListener("click", () => { app.isTryShown = false; $("#try-panel").hidden = true; });
     document.querySelectorAll(".view-tab").forEach(tab =>
         tab.addEventListener("click", () => showView(tab.dataset.view)));
     document.querySelectorAll(".segment").forEach(segment =>
@@ -1071,7 +1104,10 @@ function bindEvents() {
         const retry = event.target.closest("button[data-retry]");
         if (retry) {
             retry.disabled = true;
-            api("/api/tickets/retry", { key: retry.dataset.retry }).then(refresh).catch(error => {
+            api("/api/tickets/retry", { key: retry.dataset.retry }).then(() => {
+                app.staleApprovals.delete(retry.dataset.retry);  // the redone work can be approved
+                return refresh();
+            }).catch(error => {
                 retry.disabled = false;
                 showError(error);
             });
@@ -1082,6 +1118,11 @@ function bindEvents() {
             approve.disabled = true;
             api("/api/tickets/approve", { key: approve.dataset.approve }).then(refresh).catch(error => {
                 approve.disabled = false;
+                // the project moved on since this work was checked: offer to redo it instead
+                if (/changed after this work began/.test(error.message)) {
+                    app.staleApprovals.add(approve.dataset.approve);
+                    refresh();
+                }
                 showError(error);
             });
             return;

@@ -43,6 +43,7 @@ from ..setup import (
     setup_view,
     tool_view,
 )
+from ..try_it import TryRunner
 from .drafting import (
     DRAFT_FILE,
     DRAFT_INSTRUCTION,
@@ -77,6 +78,11 @@ class Controller:
         self.drafting_lanes: set[str] = set()
         self._lock = threading.Lock()
         self.setup_jobs = SetupJobs(config)
+        try:
+            contract = project_contract(config)
+        except ValueError:
+            contract = {}
+        self.try_runner = TryRunner(self.root, contract)  # Try it: the project in its own folder
         self.sending: set[str] = set()  # tickets being approved right now
         self._remote_found: dict[str, bool] = {}  # remote name -> whether git knows it
         self.tools: dict[str, dict[str, Any]] = {}  # AI -> what the last check found (tool_view)
@@ -235,6 +241,7 @@ class Controller:
         """Ends everything Handoff started: no agent keeps working, or spending, without it."""
         self.stop_now()
         self.setup_jobs.close()
+        self.try_runner.stop()
         if self.thread:
             self.thread.join(CLOSE_WAIT_SECONDS)
         stop_commands()
@@ -355,6 +362,7 @@ class Controller:
                     reasons.append(self._why_nobody(ticket, lanes))
                 row["blocked"] = reasons
             row["can_approve"] = self._can_approve(ticket)
+            row["approves_locally"] = row["can_approve"] and not self._has_remote()
             rows.append(row)
         return rows
 
@@ -438,6 +446,7 @@ class Controller:
             "board": self.board(),
             "log": list(self.log_lines),
             "setup_jobs": self.setup_jobs.view(),
+            "try": self.try_runner.view(),
             "templates": [template["name"] for template in TEMPLATES],
             "max_attempts": int(self.config.get("max_attempts", 2)),
         }
@@ -460,6 +469,16 @@ class Controller:
         ticket = next((t for t in self._tickets() if t.key == key), None)
         if ticket is None:
             raise ValueError(f"{key} not found")
+        is_waiting = ticket.status == "review" and not ticket.published  # main moved under it
+        if is_waiting:
+            # Work waiting for review is redone from the new main, so what is approved is checked as
+            # it is. A feature and its tests were checked together, so both are redone.
+            pair = [t for t in self._tickets() if t.key in (ticket.covers, key) or t.covers == key]
+            for each in pair:
+                note = "Put back in the queue to redo it on the new version."
+                self.queue.release(each, "todo", note=note, resume_branch="", ready_commit="", branch="")
+            self.note("", f"{' and '.join(t.key for t in pair)} put back in the queue")
+            return
         if ticket.status not in ("needs_human", ACTIVE) or (
             ticket.status == ACTIVE and self.is_running
         ):
@@ -470,8 +489,11 @@ class Controller:
         self.note("", f"{key} put back in the queue")
 
     def _can_approve(self, ticket: Ticket) -> bool:
-        if ticket.status != "review" or not ticket.ready_commit or ticket.published:
-            return False
+        """Finished, checked work that no one has approved yet. Approving sends it to GitHub when
+        the project has a remote, else adds it to the project on this computer."""
+        return ticket.status == "review" and bool(ticket.ready_commit) and not ticket.published
+
+    def _has_remote(self) -> bool:
         remote = str(self.config.get("remote", "origin"))
         if remote not in self._remote_found:  # the board is read every second; ask git once
             code, _ = run_cmd(["git", "remote", "get-url", remote], self.root, 30)
@@ -479,7 +501,8 @@ class Controller:
         return self._remote_found[remote]
 
     def approve(self, key: str) -> str:
-        """A person approved this ticket: only now is its branch pushed and a pull request opened."""
+        """A person approved this ticket: only now is its branch pushed and a pull request opened,
+        or, for a project kept on this computer, its checked commit added to main."""
         tickets = {t.key: t for t in self._tickets()}
         ticket = tickets.get(key)
         if ticket is None:
@@ -490,13 +513,21 @@ class Controller:
             self.sending.add(key)
         try:
             covered = tickets.get(ticket.covers) if ticket.covers else None
-            published = Dispatcher(self.config, self.queue, log=self.log).publish(ticket, covered)
-            for sent in (ticket, covered):  # a feature goes out together with its tests
-                if sent:
-                    self.queue.update(sent, published=published)
+            dispatcher = Dispatcher(self.config, self.queue, log=self.log)
+            is_sending = self._has_remote()
+            if is_sending:
+                published = dispatcher.publish(ticket, covered)
+                for sent in (ticket, covered):  # a feature goes out together with its tests
+                    if sent:
+                        self.queue.update(sent, published=published)
+            else:
+                published = dispatcher.apply_locally(ticket)
+                for added in (ticket, covered):  # the tests commit holds the feature it covers
+                    if added:
+                        self.queue.update(added, status="done", published=published)
         finally:
             self.sending.discard(key)
-        self.note("", f"{key} approved and sent ({published})")
+        self.note("", f"{key} approved and {'sent' if is_sending else 'added'} ({published})")
         return published
 
     # ------------------------------------------------------------------ drafting

@@ -79,7 +79,9 @@ class Approval(SavingWorkCase):
 
     def test_a_project_kept_on_this_computer_offers_no_sending(self):
         self.run_agent(WRITE, remote="local-only")
-        self.assertFalse(self.controller(remote="local-only").board()[0]["can_approve"])
+        row = self.controller(remote="local-only").board()[0]
+        self.assertTrue(row["can_approve"] and row["approves_locally"])  # added here instead
+        self.assertFalse(self.controller().board()[0]["approves_locally"])  # origin: GitHub
 
     def test_unfinished_work_after_a_limit_is_not_sent(self):
         self.assertEqual(self.run_agent(f"{WRITE}; {LIMIT}"), "quota")

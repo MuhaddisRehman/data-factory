@@ -33,9 +33,9 @@ TEMPLATES: list[dict[str, Any]] = [
         "kind": "impl",
         "difficulty": "medium",
         "with_tests": True,
-        "guidance": "Describe the behaviour to add as a small pure function that takes a "
-        "pandas.DataFrame. Acceptance lines must be checkable by a test: an input and the "
-        "expected result, including edge cases such as an empty frame.",
+        "guidance": "Describe the behaviour to add, in the terms this project's own code uses. "
+        "Acceptance lines must be checkable by an automated test: a situation or input and the "
+        "expected result, including edge cases.",
     },
     {
         "name": "Bug",
@@ -50,8 +50,8 @@ TEMPLATES: list[dict[str, Any]] = [
         "kind": "tests",
         "difficulty": "easy",
         "with_tests": False,
-        "guidance": "Name the existing functions to test and the test file to create in tests/. "
-        "Acceptance lines list the behaviours the tests must check.",
+        "guidance": "Name the existing code to test and the test file to create, where this "
+        "project keeps its tests. Acceptance lines list the behaviours the tests must check.",
     },
 ]
 
@@ -65,12 +65,13 @@ def template_named(name: str) -> dict[str, Any]:
 
 def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
     """The task the drafting AI gets, written to .factory/task.md in its throwaway copy."""
+    # The shape only: every project has its own language, layout and test tools.
     example = {
-        "summary": "Count missing values per column",
+        "summary": "One line saying what changes",
         "difficulty": template["difficulty"],
-        "files": ["app/profiling.py"],
-        "acceptance": ["count_missing(frame) returns {column name: number of missing values}"],
-        "test_files": ["tests/test_profiling.py"],
+        "files": ["path/of/a/file/this/change/touches"],
+        "acceptance": ["When <a situation or input>, <the result a test can check>"],
+        "test_files": ["path/of/its/test/file"] if template["with_tests"] else [],
     }
     return "\n".join(
         [
@@ -80,9 +81,12 @@ def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
             "",
             "> " + "\n> ".join(idea.strip().splitlines()),
             "",
-            f"Test files are the ones matching: {', '.join(tests)}.",
-            "Read AGENTS.md and the code the request is about, so the ticket names real files and",
-            "functions. Do not change any code.",
+            f"Test files are the ones matching: {', '.join(tests)}."
+            if tests
+            else "This project names no test files; AGENTS.md may say where its tests are.",
+            "Read AGENTS.md first: it says how this project is laid out and how it is tested. Then",
+            "read the code the request is about, so the ticket names real files. Do not change any",
+            "code.",
             "",
             "Another AI will do the ticket without seeing this conversation, so it must stand on",
             "its own. Keep it to one focused change.",
@@ -97,7 +101,7 @@ def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
             "- acceptance: short lines, each one checkable by a test",
             "- test_files: test files a tests ticket should create (empty if none)",
             "",
-            "Example:",
+            "The shape, with placeholders to replace by this project's real paths and behaviour:",
             "",
             "```json",
             json.dumps(example, indent=2),
@@ -109,14 +113,14 @@ def draft_prompt(template: dict[str, Any], idea: str, tests: list[str]) -> str:
     )
 
 
-def find_json(text: str) -> dict[str, Any] | None:
-    """The last JSON object holding a summary in an AI's reply (fenced or bare)."""
+def find_json(text: str, key: str = "summary") -> dict[str, Any] | None:
+    """The last JSON object holding `key` in an AI's reply (fenced or bare)."""
     for block in reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)):
         try:
             data = json.loads(block)
         except json.JSONDecodeError:
             continue
-        if isinstance(data, dict) and "summary" in data:
+        if isinstance(data, dict) and key in data:
             return data
     decoder = json.JSONDecoder()
     found = None
@@ -125,7 +129,7 @@ def find_json(text: str) -> dict[str, Any] | None:
             data, _ = decoder.raw_decode(text[match.start() :])
         except json.JSONDecodeError:
             continue
-        if isinstance(data, dict) and "summary" in data:
+        if isinstance(data, dict) and key in data:
             found = data
     return found
 
