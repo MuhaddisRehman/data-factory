@@ -16,6 +16,7 @@ PROTECTED = [
     "CLAUDE.md",
     "GEMINI.md",
     ".claude/*",
+    ".agents/*",  # skills shared by every AI
     ".mcp.json",
     ".github/*",
     ".husky/*",
