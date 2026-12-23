@@ -52,6 +52,7 @@ function showSetUp(root, path, name) {
         location.href = `${SET_UP_PAGE}#${encodeURIComponent(path)}`;
         return;
     }
+    if (setUp.dataset.path !== path) setUp.reset();  // another folder's answers don't carry over
     setUp.dataset.path = path;
     setUp.querySelector(".set-up-name").textContent = name || "this project";
     setUp.hidden = false;

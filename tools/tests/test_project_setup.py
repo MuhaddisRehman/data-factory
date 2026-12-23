@@ -119,7 +119,7 @@ class SettingUp(WithSettingsFolder):
 
     def test_failing_checks_save_nothing_and_say_why(self):
         folder = make_project(self.scratch, "shop", factory_yaml=None)
-        with self.assertRaisesRegex(ProjectError, "(?s)before any AI.*the tests are red"):
+        with self.assertRaisesRegex(ProjectError, "(?s)clean copy.*the tests are red"):
             set_up_project(str(folder), SetupAnswers(checks=FAILING_LINE))
         self.assertIsNone(settings_file(folder))
 

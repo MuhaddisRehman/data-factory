@@ -204,14 +204,32 @@ class ProjectSwitcher:
         self.current = current
         self.notice = notice
         self._is_busy = is_busy or (lambda: False)
+        self._new_projects: Any = None
+
+    @property
+    def new_projects(self) -> Any:
+        """Starting new projects (see new_project.py), made on first use."""
+        if self._new_projects is None:
+            from .new_project import NewProjects
+
+            self._new_projects = NewProjects()
+        return self._new_projects
+
+    def _refuse_while_busy(self) -> None:
+        """Opening a project restarts the engine, which would cut off whatever is at work."""
+        if self._is_busy():
+            raise ProjectError("Stop the agents before you switch projects.")
+        if self._new_projects and (name := self._new_projects.running_name()):
+            raise ProjectError(
+                f"Handoff is still working on {name}. Wait for it to finish, or cancel it first."
+            )
 
     def view(self) -> dict[str, Any]:
         return projects_view(self.current, self.notice, can_switch=True)
 
     def open(self, text: str) -> dict[str, str]:
         """Checks and remembers the folder. Refuses while agents work, so none is cut off."""
-        if self._is_busy():
-            raise ProjectError("Stop the agents before you switch projects.")
+        self._refuse_while_busy()
         folder = check_project(text)
         if self.current is not None and _is_same_folder(folder, self.current):
             raise ProjectError(f"{folder.name} is already open.")
@@ -222,8 +240,7 @@ class ProjectSwitcher:
         """Sets up a Git project with no settings yet (see project_setup.py), then opens it."""
         from .project_setup import SetupAnswers, set_up_project
 
-        if self._is_busy():
-            raise ProjectError("Stop the agents before you switch projects.")
+        self._refuse_while_busy()
         folder = set_up_project(text, SetupAnswers.from_form(form))
         remember_project(folder)
         return {"path": str(folder), "name": folder.name}
@@ -233,3 +250,9 @@ class ProjectSwitcher:
         from .folder_dialog import ask_for_folder
 
         return ask_for_folder("Choose your project folder")
+
+    def browse_parent(self) -> str:
+        """The folder to put a new project in, or "" if they cancel."""
+        from .folder_dialog import ask_for_folder
+
+        return ask_for_folder("Choose where to put the new project")

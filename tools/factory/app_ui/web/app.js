@@ -50,6 +50,8 @@ const MOMENT_KINDS = [
     { name: "nothing", pattern: /attempt \d+: no changes$/, tone: "bad", icon: "cross" },  // said done, changed nothing
     { name: "passed", pattern: /gates passed/, tone: "good", icon: "check" },
     { name: "review", pattern: /-> review/, tone: "good", icon: "flag" },
+    { name: "approved", pattern: /approved and (sent|added) /, tone: "good", icon: "check" },
+    { name: "requeued", pattern: /put back in the queue/, tone: "neutral", icon: "route" },
     { name: "built", pattern: /built; waiting/, tone: "good", icon: "box" },
     { name: "needs", pattern: /-> needs_human/, tone: "bad", icon: "alert" },
     { name: "claimed", pattern: /claimed /, tone: "info", icon: "arrow" },
@@ -443,6 +445,7 @@ function ticketCard(ticket) {
         ${blocked.length ? `<ul class="blocked">${blocked.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
         ${ticket.published ? `<p class="ticket-note">Approved. ${/^https:\/\//.test(ticket.published)
             ? `<a href="${esc(ticket.published)}" target="_blank" rel="noreferrer">Open the pull request</a>`
+            : ticket.status === "done" ? `${esc(ticket.published)}.`
             : `Sent as ${esc(ticket.published)}; open its pull request on GitHub.`}</p>` : ""}
         ${ticket.note && !ticket.published && !ticket.merged ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
         ${approvalBlock(ticket)}
@@ -471,7 +474,7 @@ function verificationBlock(ticket, record) {
 
 function approvalBlock(ticket) {
     if (ticket.merged) {
-        return `<p class="ticket-note">Merged into main at <span class="mono">${esc(ticket.merged.slice(0, 7))}</span>.</p>`;
+        return `<p class="ticket-note">Added to your project (main is at <span class="mono">${esc(ticket.merged.slice(0, 7))}</span>).${app.data?.try?.can_try ? " Try it to see the change." : ""}</p>`;
     }
     if (ticket.approved_with) {
         return `<p class="evidence-hint">Approved together with its tests, <button type="button" class="pill link" data-goto="${esc(ticket.approved_with)}"><span class="mono">${esc(ticket.approved_with)}</span></button>.</p>`;
@@ -481,7 +484,7 @@ function approvalBlock(ticket) {
     const id = esc(record ? record.id : "");
     const buttons = [
         ticket.can_merge ? `<button type="button" class="button small primary" data-approve="${key}" data-verification="${id}"
-            title="Moves main on this computer to exactly the commit above">Approve and merge into ${esc(record.target)}</button>` : "",
+            title="Moves ${esc(record.target)} on this computer to exactly the commit above. Nothing is uploaded.">Approve: add to my project</button>` : "",
         ticket.can_send ? `<button type="button" class="button small" data-send="${key}" data-verification="${id}"
             title="Uploads exactly the commit above and opens a pull request">Send to GitHub instead</button>` : "",
         ticket.can_check_again ? `<button type="button" class="button small" data-check-again="${key}">Check again</button>` : "",
@@ -518,12 +521,29 @@ function pipelineSummary(board) {
     return parts.join(' <span class="sep">·</span> ');
 }
 
+// The empty board's guide: what to do first, and whether Start is still needed.
+function renderFirstChangeGuide() {
+    const { lanes = [], is_running: isRunning, try: trying } = app.data;
+    const [title, note] = !lanes.some(isUsable)
+        ? ["Turn on an AI", "None can work yet. Open Set up and turn one on, then press Start."]
+        : isRunning
+            ? ["Your AI picks it up", "Handoff is already started. It checks the change on a clean copy."]
+            : ["Press Start", "Your AI makes the change; Handoff checks it on a clean copy."];
+    $("#first-start-title").textContent = title;
+    $("#first-start-note").textContent = note;
+    $("#first-approve-note").textContent = "It joins your project only then."
+        + (trying?.can_try ? " Press Try it to see it." : "");
+}
+
 function renderBoard(board) {
     const isEmpty = board.length === 0;
     $("#onboarding").hidden = !isEmpty;
     $("#board").hidden = isEmpty;
     setHtml($("#pipeline-summary"), isEmpty ? "No tickets yet" : pipelineSummary(board));
-    if (isEmpty) return;
+    if (isEmpty) {
+        renderFirstChangeGuide();
+        return;
+    }
 
     const isRunning = Boolean(app.data?.is_running);
     const isFirstRender = app.placements === null;
@@ -1052,6 +1072,7 @@ async function refresh() {
     renderLog(data.log);
     renderLanding(data);
     updateSetup(data);
+    renderTry(data.try);
     fillSelect($("#nt-template"), data.templates);
     // Only AIs that are on and can work are offered for drafting.
     fillSelect($("#nt-lane"), data.lanes.filter(isUsable).map(lane => lane.name));
@@ -1059,6 +1080,27 @@ async function refresh() {
         ? "Another AI writes its tests once this is built."
         : "The same AI writes its tests once this is built. Turn on a second AI for an independent check.";
     if (app.view !== "control") refreshHistory();
+}
+
+// ------------------------------------------------------------------ try it
+const TRY_ACTIVE = ["setting_up", "running"];
+
+function renderTry(trying) {
+    const canTry = Boolean(trying?.can_try);
+    const isActive = canTry && TRY_ACTIVE.includes(trying.state);
+    $("#try-it").hidden = !canTry;
+    $("#try-it").disabled = isActive;
+    $("#try-it").title = canTry ? `Runs ${trying.command} in your project folder` : "";
+    if (isActive) app.isTryShown = true;
+    $("#try-panel").hidden = !canTry || !app.isTryShown || trying.state === "idle";
+    if (!canTry) return;
+    $("#try-message").textContent = trying.message;
+    $("#try-stop").hidden = !isActive;
+    const output = $("#try-output");
+    if (output.textContent !== trying.output) {
+        output.textContent = trying.output;
+        output.scrollTop = output.scrollHeight;
+    }
 }
 
 function runAction(path) {
@@ -1075,6 +1117,9 @@ function bindEvents() {
     $("#landing-open-top").addEventListener("click", () => showView(hasNoAi() ? "setup" : "control"));
     $("#landing-write").addEventListener("click", openComposer);
     $("#onboarding-new").addEventListener("click", openComposer);
+    $("#try-it").addEventListener("click", () => { app.isTryShown = true; runAction("/api/try/start"); });
+    $("#try-stop").addEventListener("click", () => runAction("/api/try/stop"));
+    $("#try-close").addEventListener("click", () => { app.isTryShown = false; $("#try-panel").hidden = true; });
     document.querySelectorAll(".view-tab").forEach(tab =>
         tab.addEventListener("click", () => showView(tab.dataset.view)));
     document.querySelectorAll(".segment").forEach(segment =>

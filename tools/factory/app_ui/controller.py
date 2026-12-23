@@ -44,6 +44,7 @@ from ..setup import (
     setup_view,
     tool_view,
 )
+from ..try_it import TryRunner
 from .drafting import (
     DRAFT_FILE,
     DRAFT_INSTRUCTION,
@@ -78,6 +79,11 @@ class Controller:
         self.drafting_lanes: set[str] = set()
         self._lock = threading.Lock()
         self.setup_jobs = SetupJobs(config)
+        try:
+            contract = project_contract(config)
+        except ValueError:
+            contract = {}
+        self.try_runner = TryRunner(self.root, contract)  # Try it: the project in its own folder
         self.sending: set[str] = set()  # tickets being approved, merged or sent right now
         self._remote_found: dict[str, bool] = {}  # remote name -> whether git knows it
         self.tools: dict[str, dict[str, Any]] = {}  # AI -> what the last check found (tool_view)
@@ -237,6 +243,7 @@ class Controller:
         """Ends everything Handoff started: no agent keeps working, or spending, without it."""
         self.stop_now()
         self.setup_jobs.close()
+        self.try_runner.stop()
         if self.thread:
             self.thread.join(CLOSE_WAIT_SECONDS)
         stop_commands()
@@ -441,6 +448,7 @@ class Controller:
             "board": self.board(),
             "log": list(self.log_lines),
             "setup_jobs": self.setup_jobs.view(),
+            "try": self.try_runner.view(),
             "templates": [template["name"] for template in TEMPLATES],
             "max_attempts": int(self.config.get("max_attempts", 2)),
         }
@@ -463,6 +471,16 @@ class Controller:
         ticket = next((t for t in self._tickets() if t.key == key), None)
         if ticket is None:
             raise ValueError(f"{key} not found")
+        is_waiting = ticket.status == "review" and not ticket.published  # main moved under it
+        if is_waiting:
+            # Work waiting for review is redone from the new main, so what is approved is checked as
+            # it is. A feature and its tests were checked together, so both are redone.
+            pair = [t for t in self._tickets() if t.key in (ticket.covers, key) or t.covers == key]
+            for each in pair:
+                note = "Put back in the queue to redo it on the new version."
+                self.queue.release(each, "todo", note=note, resume_branch="", ready_commit="", branch="")
+            self.note("", f"{' and '.join(t.key for t in pair)} put back in the queue")
+            return
         if ticket.status not in ("needs_human", ACTIVE) or (
             ticket.status == ACTIVE and self.is_running
         ):

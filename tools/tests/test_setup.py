@@ -73,7 +73,10 @@ class SetupCase(unittest.TestCase):
             )
         )
         self.add_tool("claude", CLAUDE)
-        patcher = mock.patch.dict(os.environ, {"PATH": path_with_only(self.tools)})
+        patcher = mock.patch.dict(os.environ, {
+            "PATH": path_with_only(self.tools),
+            "HANDOFF_HOME": str(self.parent / "home"),  # test results are shared through it
+        })
         patcher.start()
         self.addCleanup(patcher.stop)
         self.config = load_config(self.root)

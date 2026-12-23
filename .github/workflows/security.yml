@@ -35,4 +35,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/requirements.txt"
-          uvx --isolated pip-audit==2.9.0 --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
+          # GHSA-rr9w-vmjp-9cg9: pillow <= 13.0.0, no fixed release as of 2026-12-22. It comes in through
+          # streamlit and is not in the packaged app. Remove this once pillow has a fix.
+          uvx --isolated pip-audit==2.9.0 --disable-pip --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            -r "$RUNNER_TEMP/requirements.txt"

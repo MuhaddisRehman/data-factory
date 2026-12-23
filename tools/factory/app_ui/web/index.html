@@ -45,6 +45,7 @@
         <button type="submit" class="button primary">Open</button>
       </form>
       <ul class="recent-projects" hidden></ul>
+      <a class="button start-new-link" href="/open.html#new">Start something new…</a>
     </section>
     <details id="project-switch-terminal">
       <summary>Switch project</summary>
@@ -64,6 +65,8 @@
     <span class="run-pill app-only" id="run-pill" data-status="stopped">
       <span class="run-dot" aria-hidden="true"></span><span id="run-label">Stopped</span>
     </span>
+    <button type="button" class="button app-only" id="try-it" hidden
+            title="Starts your project on this computer with the command you approved">Try it</button>
     <button type="button" class="button primary app-only" id="start">
       <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
       Start
@@ -221,13 +224,20 @@
         <span class="panel-meta pipeline-summary" id="pipeline-summary"></span>
       </header>
       <div class="board" id="board"></div>
+      <section class="try-panel" id="try-panel" hidden aria-label="Try it">
+        <header class="try-head"><strong>Try it</strong> <span id="try-message" role="status"></span>
+          <button type="button" class="button small" id="try-stop">Stop</button>
+          <button type="button" class="button small ghost" id="try-close">Hide</button></header>
+        <pre class="try-output" id="try-output"></pre>
+      </section>
       <div class="onboarding" id="onboarding" hidden>
         <div class="onboarding-card">
-          <h3>Give the team its first ticket</h3>
+          <h3>What should change first?</h3>
           <ol class="onboarding-steps">
             <li><span class="how-num">1</span><div><strong>Describe it</strong><span>One sentence; an AI drafts the rest.</span></div></li>
             <li><span class="how-num">2</span><div><strong>Check and create</strong><span>Edit the files and “done when” list.</span></div></li>
-            <li><span class="how-num">3</span><div><strong>Press Start</strong><span>Watch it move across the board.</span></div></li>
+            <li><span class="how-num">3</span><div><strong id="first-start-title">Press Start</strong><span id="first-start-note">Your AI makes the change; Handoff checks it on a clean copy.</span></div></li>
+            <li><span class="how-num">4</span><div><strong>Approve it</strong><span id="first-approve-note">It joins your project only then.</span></div></li>
           </ol>
           <button type="button" class="button primary large" id="onboarding-new">
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -343,7 +353,7 @@
   <div class="drawer-body">
     <section class="step" id="step-idea">
       <h3 class="step-head"><span class="step-num">1</span>What should change?</h3>
-      <textarea id="nt-idea" rows="4" aria-label="Describe the change" placeholder="Count the distinct values in each column"></textarea>
+      <textarea id="nt-idea" rows="4" aria-label="Describe the change" placeholder="Describe one change in your own words, such as: also show my worst score"></textarea>
       <p class="field-hint bad" id="nt-idea-hint" hidden>Describe the change in a sentence first, or fill the ticket in yourself.</p>
       <div class="field-row">
         <label class="field">Template <select id="nt-template"></select></label>
@@ -362,7 +372,7 @@
 
     <form class="step" id="ticket-form" hidden novalidate>
       <h3 class="step-head"><span class="step-num">2</span>Check the ticket</h3>
-      <label class="field">Summary <input name="summary" required autocomplete="off" placeholder="Count distinct values per column"></label>
+      <label class="field">Summary <input name="summary" required autocomplete="off" placeholder="One line saying what changes"></label>
       <div class="field-row">
         <label class="field">Kind
           <select name="kind"><option value="impl">Change the code</option><option value="tests">Write tests</option></select>
@@ -372,15 +382,15 @@
         </label>
       </div>
       <label class="field">Files <span class="field-note">comma separated</span>
-        <input name="files" required autocomplete="off" placeholder="app/uniques.py"></label>
+        <input name="files" required autocomplete="off" placeholder="the files it changes"></label>
       <label class="field">Done when <span class="field-note">one per line</span>
-        <textarea name="acceptance" rows="4" placeholder="an empty frame gives {}"></textarea></label>
+        <textarea name="acceptance" rows="4" placeholder="one checkable result per line"></textarea></label>
       <label class="check" id="nt-with-tests-row">
         <input type="checkbox" name="with_tests" checked>
         <span><strong>Also create a tests ticket</strong><small id="nt-tests-by">Another AI writes its tests once this is built.</small></span>
       </label>
       <label class="field" id="nt-test-files">Test files <span class="field-note">comma separated</span>
-        <input name="test_files" autocomplete="off" placeholder="tests/test_uniques.py"></label>
+        <input name="test_files" autocomplete="off" placeholder="the test files to write"></label>
     </form>
   </div>
 

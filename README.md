@@ -51,6 +51,20 @@ Each lane runs the official CLI on your computer, logged in as you, and uses you
   [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or
   [Codex CLI](https://github.com/openai/codex) (`codex`). The demo needs neither.
 
+## Let your AI set it up
+
+If you already use Claude Code, Codex or another AI that can run commands on your computer, paste
+this into it:
+
+```
+Set up Handoff for me. Read https://raw.githubusercontent.com/MuhaddisRehman/data-factory/main/docs/SET_UP_WITH_AI.md
+and follow it. Ask me before you install or change anything.
+```
+
+It installs the app, works out how to check your project, and turns on the AI you pay for. You sign
+in yourself, and no ticket starts until you press **Start**. The steps are in
+[docs/SET_UP_WITH_AI.md](docs/SET_UP_WITH_AI.md).
+
 ## Quick start: try it in two minutes, no subscription needed
 
 With access granted by the owner:
@@ -202,6 +216,7 @@ tickets:
 |---|---|
 | `data-factory demo [--dir DIR]` | Simulated lanes on a throwaway copy; no subscription, no tokens |
 | `data-factory doctor` | Setup check; creates your `lanes.local.yaml` |
+| `data-factory setup [--project DIR --check CMD --use AI]` | What this computer has; with a project, sets it up (for your own AI to run) |
 | `data-factory plan` | What each lane would pick now, and why other tickets are blocked |
 | `data-factory run [--once] [--lanes claude,codex]` | Run the enabled lanes |
 | `data-factory status` | Ticket board |
