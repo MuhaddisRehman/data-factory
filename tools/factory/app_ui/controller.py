@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..config import enabled_lanes, load_config, project_contract, save_lane_enabled
+from .. import approval
+from ..config import ContractError, enabled_lanes, load_config, project_contract, save_lane_enabled, settings_file
 from ..engine import (
     CUT_SHORT,
     Dispatcher,
@@ -77,7 +78,7 @@ class Controller:
         self.drafting_lanes: set[str] = set()
         self._lock = threading.Lock()
         self.setup_jobs = SetupJobs(config)
-        self.sending: set[str] = set()  # tickets being approved right now
+        self.sending: set[str] = set()  # tickets being approved, merged or sent right now
         self._remote_found: dict[str, bool] = {}  # remote name -> whether git knows it
         self.tools: dict[str, dict[str, Any]] = {}  # AI -> what the last check found (tool_view)
         self._tools_checked_at = 0.0
@@ -114,6 +115,7 @@ class Controller:
                 raise RuntimeError(
                     "This project has no saved version in git yet. Make its first commit, then press Start."
                 )
+            self._reload_contract()  # work is checked against the checks in factory.yaml now
             previous = self.dispatcher
             self.dispatcher = Dispatcher(self.config, self.queue, log=self.log, rng=self.rng)
             if previous:  # a lane resting from a usage limit is still resting after Stop / Start
@@ -339,6 +341,7 @@ class Controller:
             self.config.get("queue") != "jira" and self.config.get("push_before_approval") is not True
         )
         rows = []
+        contract = self._current_contract() if any(t.status == "review" for t in tickets) else None
         for ticket in tickets:
             row = {**ticket.to_dict(), "status": ticket.status}
             if ticket.status == "todo":
@@ -354,7 +357,7 @@ class Controller:
                 if not takers:
                     reasons.append(self._why_nobody(ticket, lanes))
                 row["blocked"] = reasons
-            row["can_approve"] = self._can_approve(ticket)
+            row.update(self._approval_view(ticket, by_key, contract))
             rows.append(row)
         return rows
 
@@ -469,27 +472,124 @@ class Controller:
         self.queue.release(ticket, "todo", note="Put back in the queue from the app.", resume_branch=resume_branch)
         self.note("", f"{key} put back in the queue")
 
-    def _can_approve(self, ticket: Ticket) -> bool:
-        if ticket.status != "review" or not ticket.ready_commit or ticket.published:
-            return False
+    # ------------------------------------------------------------------ approval
+    def _git(self, args: list[str], cwd: Path) -> tuple[int, str]:
+        return run_cmd(["git", *args], cwd, 120)
+
+    def _reload_contract(self) -> None:
+        """Reads the checks from the project's settings file again, in case they were edited."""
+        if settings_file(self.root) is None:
+            return  # settings given in code, as tests do: nothing on disk to read
+        self.config["contract"] = load_config(self.root).get("contract")
+
+    def _current_contract(self) -> dict[str, Any] | None:
+        """The checks as the project's settings say now; None when they can't be read."""
+        try:
+            config = load_config(self.root) if settings_file(self.root) is not None else self.config
+            return project_contract(config)
+        except (OSError, ValueError, ContractError):
+            return None
+
+    def _has_remote(self) -> bool:
         remote = str(self.config.get("remote", "origin"))
         if remote not in self._remote_found:  # the board is read every second; ask git once
             code, _ = run_cmd(["git", "remote", "get-url", remote], self.root, 30)
             self._remote_found[remote] = code == 0
         return self._remote_found[remote]
 
-    def approve(self, key: str) -> str:
-        """A person approved this ticket: only now is its branch pushed and a pull request opened."""
+    def _problem(self, ticket: Ticket, record: approval.Verification | None, contract: dict[str, Any] | None,
+                 is_merging: bool = True) -> str:
+        if contract is None:
+            return "The checks in factory.yaml can't be read, so nothing can be approved until they are fixed."
+        found = approval.problem(record, self._git, self.root, contract, ticket.ready_commit)
+        if found == approval.MAIN_MOVED and not is_merging:
+            return ""  # GitHub shows whether a pull request still fits main
+        return found
+
+    def _approval_view(self, ticket: Ticket, by_key: dict[str, Ticket], contract: dict[str, Any] | None
+                       ) -> dict[str, Any]:
+        """What the card shows about approving: what was checked, and what can be done now."""
+        view: dict[str, Any] = {"can_merge": False, "can_send": False, "can_check_again": False,
+                                "can_reject": False, "verification": None, "approval_problem": ""}
+        if ticket.status != "review" or ticket.published:
+            return view
+        tests_ticket = next((t for t in by_key.values() if t.covers == ticket.key and t.status == "review"), None)
+        if tests_ticket and not ticket.ready_commit:
+            view["approved_with"] = tests_ticket.key  # a feature is approved together with its tests
+            return view
+        record = approval.load(self.root, ticket.key)
+        if record and record.candidate == ticket.ready_commit:
+            view["verification"] = record.to_dict()
+        problem = self._problem(ticket, record, contract)
+        view["approval_problem"] = problem
+        view["can_merge"] = not problem and isinstance(self.queue, YamlQueue)
+        view["can_send"] = self._has_remote() and not self._problem(ticket, record, contract, is_merging=False)
+        view["can_check_again"] = bool(problem) and bool(ticket.branch)
+        view["can_reject"] = True
+        return view
+
+    def _ticket_for_approval(self, key: str) -> tuple[Ticket, Ticket | None, dict[str, Ticket]]:
         tickets = {t.key: t for t in self._tickets()}
         ticket = tickets.get(key)
         if ticket is None:
             raise ValueError(f"{key} not found")
+        if ticket.status != "review" or ticket.published:
+            raise ValueError(f"{key} is not waiting for approval")
+        return ticket, tickets.get(ticket.covers) if ticket.covers else None, tickets
+
+    def _checked_record(self, ticket: Ticket, verification: str, is_merging: bool) -> approval.Verification:
+        """The record of what was checked, if it still describes this ticket exactly. Raises
+        ApprovalRefused saying why when it does not."""
+        record = approval.load(self.root, ticket.key)
+        problem = self._problem(ticket, record, self._current_contract(), is_merging)
+        if problem:
+            raise approval.ApprovalRefused(problem)
+        assert record is not None
+        if verification != record.id:  # the person looked at an older check of this ticket
+            raise approval.ApprovalRefused(approval.OUT_OF_DATE)
+        return record
+
+    def _begin(self, key: str) -> None:
         with self._lock:
-            if key in self.sending or not self._can_approve(ticket):
-                raise ValueError(f"{key} cannot be approved now")
+            if key in self.sending:
+                raise ValueError(f"{key} is already being approved")
             self.sending.add(key)
+
+    def approve(self, key: str, verification: str = "") -> str:
+        """A person approved exactly what they were shown: `verification` names that check. Main moves
+        to the checked commit, on this computer only. Returns the commit main is now at."""
+        self._begin(key)
         try:
-            covered = tickets.get(ticket.covers) if ticket.covers else None
+            ticket, covered, _ = self._ticket_for_approval(key)
+            if not isinstance(self.queue, YamlQueue):
+                raise RuntimeError("With a Jira queue, approved work is sent to GitHub instead.")
+            record = approval.load(self.root, key)
+            if record and record.id == verification and approval.is_merged(record, self._git, self.root):
+                merged = record.candidate  # merged before a crash or restart; only the bookkeeping is left
+            else:
+                record = self._checked_record(ticket, verification, is_merging=True)
+                merged = approval.merge(record, self._git, self.root)
+            note = f"Approved and merged into {record.target} at {merged[:7]}."
+            for done in (ticket, covered):  # a feature is merged together with its tests
+                if done:
+                    self.queue.release(done, "done", note=note, merged=merged, ready_commit="")
+            approval.forget(self.root, key)
+        finally:
+            self.sending.discard(key)
+        self.note("", f"{key} approved and merged into {record.target} ({merged[:7]})")
+        if self.dispatcher:
+            self.dispatcher._wake_all()  # tickets that depend on this one may start now
+        return merged
+
+    def send(self, key: str, verification: str = "") -> str:
+        """A person chose to send exactly what they were shown to GitHub: the checked commit is pushed
+        and a pull request opened. Main on this computer is not changed."""
+        self._begin(key)
+        try:
+            ticket, covered, _ = self._ticket_for_approval(key)
+            if not self._has_remote():
+                raise RuntimeError("This project is not set to send work to GitHub.")
+            self._checked_record(ticket, verification, is_merging=False)
             published = Dispatcher(self.config, self.queue, log=self.log).publish(ticket, covered)
             for sent in (ticket, covered):  # a feature goes out together with its tests
                 if sent:
@@ -498,6 +598,38 @@ class Controller:
             self.sending.discard(key)
         self.note("", f"{key} approved and sent ({published})")
         return published
+
+    def reject(self, key: str) -> None:
+        """A person turned the work down. It stays on its branch, and Put back continues from it."""
+        self._begin(key)
+        try:
+            ticket, covered, _ = self._ticket_for_approval(key)
+            for turned_down in (ticket, covered):
+                if turned_down:
+                    self.queue.release(turned_down, "needs_human", ready_commit="",
+                                       note=f"You rejected this. Its work is kept on {turned_down.branch}; "
+                                            "put it back in the queue and an AI continues from it.")
+            approval.forget(self.root, key)
+        finally:
+            self.sending.discard(key)
+        self.note("", f"{key} rejected")
+
+    def check_again(self, key: str) -> None:
+        """Puts finished work back in the queue to be checked against the newest main and the current
+        checks. Work that still passes needs no AI; work that fails goes to one, like any retry."""
+        self._begin(key)
+        try:
+            ticket, covered, _ = self._ticket_for_approval(key)
+            for again in (covered, ticket):  # a feature first: its tests are checked on top of it
+                if again:
+                    self.queue.release(again, "todo", ready_commit="", resume_branch=again.branch,
+                                       note="Back in the queue to be checked again against the newest main.")
+            approval.forget(self.root, key)
+        finally:
+            self.sending.discard(key)
+        self.note("", f"{key} back in the queue to be checked again")
+        if self.dispatcher:
+            self.dispatcher._wake_all()
 
     # ------------------------------------------------------------------ drafting
     def draft_ticket(self, template_name: str, lane_name: str, idea: str) -> str:
