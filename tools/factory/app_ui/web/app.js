@@ -76,7 +76,6 @@ const $ = selector => document.querySelector(selector);
 const renderedHtml = new WeakMap();
 const app = {
     data: null,
-    staleApprovals: new Set(),  // tickets whose approval failed because main moved on
     history: null,
     historyFetchedAt: 0,
     laneColours: {},
@@ -425,8 +424,7 @@ function ticketCard(ticket) {
     const owner = ticket.claimed_lane || ticket.lane || "";
     const handoffLane = ticket.resume_branch ? laneFromBranch(ticket.resume_branch) || "another AI" : "";
     const blocked = ticket.blocked || [];
-    const isStale = app.staleApprovals.has(ticket.key) && ticket.status === "review";
-    const canRetry = ticket.status === "needs_human" || (ticket.status === "in_progress" && !isRunning) || isStale;
+    const canRetry = ticket.status === "needs_human" || (ticket.status === "in_progress" && !isRunning);
     const kind = ticket.kind || "impl";
     const difficulty = ticket.difficulty || "";
     const tags = [
@@ -449,14 +447,53 @@ function ticketCard(ticket) {
             ? `<a href="${esc(ticket.published)}" target="_blank" rel="noreferrer">Open the pull request</a>`
             : ticket.status === "done" ? `${esc(ticket.published)}.`
             : `Sent as ${esc(ticket.published)}; open its pull request on GitHub.`}</p>` : ""}
-        ${ticket.note && !ticket.published ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
-        ${ticket.can_approve && !isStale ? (ticket.approves_locally
-            ? `<button type="button" class="button small primary" data-approve="${esc(ticket.key)}"
-                title="Adds exactly the checked change to your project on this computer">Approve: add to my project</button>`
-            : `<button type="button" class="button small" data-approve="${esc(ticket.key)}"
-                title="Uploads this change and opens a pull request">Approve and send to GitHub</button>`) : ""}
-        ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">${isStale ? "Redo it on the new version" : "Put back in the queue"}</button>` : ""}
+        ${ticket.note && !ticket.published && !ticket.merged ? `<p class="ticket-note">${esc(ticket.note)}</p>` : ""}
+        ${approvalBlock(ticket)}
+        ${canRetry ? `<button type="button" class="button small" data-retry="${esc(ticket.key)}">Put back in the queue</button>` : ""}
     </article>`;
+}
+
+// What a person approves: the exact commit and what each check said about it. Approving names this
+// check by its id, so the engine refuses it if anything it covers changed in the meantime.
+function verificationBlock(ticket, record) {
+    const passed = record.checks.filter(check => check.is_passed).length;
+    const checks = record.checks.map(check => `<li class="${check.is_passed ? "is-passed" : "is-failed"}">
+            <span class="check-name">${esc(check.name)}</span>
+            <span class="check-line">${esc(check.summary || (check.is_passed ? "passed" : "failed"))}</span></li>`).join("");
+    const acceptance = (ticket.acceptance || []).length
+        ? `<p class="evidence-hint">Not checked automatically: read the ${ticket.acceptance.length === 1 ? "acceptance line" : `${ticket.acceptance.length} acceptance lines`} yourself before approving.</p>`
+        : "";
+    return `<div class="evidence">
+        <p class="evidence-head">Checked commit <span class="mono" title="${esc(record.candidate)}">${esc(record.candidate.slice(0, 7))}</span>
+            for ${esc(record.target)}${record.target_commit ? ` at <span class="mono" title="${esc(record.target_commit)}">${esc(record.target_commit.slice(0, 7))}</span>` : ""}
+            · ${passed} of ${record.checks.length} checks passed</p>
+        <ul class="evidence-checks">${checks}</ul>
+        ${acceptance}
+    </div>`;
+}
+
+function approvalBlock(ticket) {
+    if (ticket.merged) {
+        return `<p class="ticket-note">Added to your project (main is at <span class="mono">${esc(ticket.merged.slice(0, 7))}</span>).${app.data?.try?.can_try ? " Try it to see the change." : ""}</p>`;
+    }
+    if (ticket.approved_with) {
+        return `<p class="evidence-hint">Approved together with its tests, <button type="button" class="pill link" data-goto="${esc(ticket.approved_with)}"><span class="mono">${esc(ticket.approved_with)}</span></button>.</p>`;
+    }
+    const record = ticket.verification;
+    const key = esc(ticket.key);
+    const id = esc(record ? record.id : "");
+    const buttons = [
+        ticket.can_merge ? `<button type="button" class="button small primary" data-approve="${key}" data-verification="${id}"
+            title="Moves ${esc(record.target)} on this computer to exactly the commit above. Nothing is uploaded.">Approve: add to my project</button>` : "",
+        ticket.can_send ? `<button type="button" class="button small" data-send="${key}" data-verification="${id}"
+            title="Uploads exactly the commit above and opens a pull request">Send to GitHub instead</button>` : "",
+        ticket.can_check_again ? `<button type="button" class="button small" data-check-again="${key}">Check again</button>` : "",
+        ticket.can_reject ? `<button type="button" class="button small ghost" data-reject="${key}"
+            title="Keeps the work on its branch; Put back in the queue continues from it">Reject</button>` : "",
+    ].filter(Boolean).join("");
+    return `${record ? verificationBlock(ticket, record) : ""}
+        ${ticket.approval_problem ? `<ul class="blocked"><li>${esc(ticket.approval_problem)}</li></ul>` : ""}
+        ${buttons ? `<div class="ticket-actions">${buttons}</div>` : ""}`;
 }
 
 function emptyHint(status, isRunning) {
@@ -1121,27 +1158,27 @@ function bindEvents() {
         const retry = event.target.closest("button[data-retry]");
         if (retry) {
             retry.disabled = true;
-            api("/api/tickets/retry", { key: retry.dataset.retry }).then(() => {
-                app.staleApprovals.delete(retry.dataset.retry);  // the redone work can be approved
-                return refresh();
-            }).catch(error => {
+            api("/api/tickets/retry", { key: retry.dataset.retry }).then(refresh).catch(error => {
                 retry.disabled = false;
                 showError(error);
             });
             return;
         }
-        const approve = event.target.closest("button[data-approve]");
-        if (approve) {
-            approve.disabled = true;
-            api("/api/tickets/approve", { key: approve.dataset.approve }).then(refresh).catch(error => {
-                approve.disabled = false;
-                // the project moved on since this work was checked: offer to redo it instead
-                if (/changed after this work began/.test(error.message)) {
-                    app.staleApprovals.add(approve.dataset.approve);
-                    refresh();
-                }
-                showError(error);
-            });
+        const actions = [
+            ["data-approve", "/api/tickets/approve", "approve"],
+            ["data-send", "/api/tickets/send", "send"],
+            ["data-reject", "/api/tickets/reject", "reject"],
+            ["data-check-again", "/api/tickets/check-again", "checkAgain"],
+        ];
+        for (const [attribute, path, name] of actions) {
+            const button = event.target.closest(`button[${attribute}]`);
+            if (!button) continue;
+            button.disabled = true;
+            api(path, { key: button.dataset[name], verification: button.dataset.verification || "" })
+                .then(refresh).catch(error => {
+                    button.disabled = false;
+                    showError(error);
+                });
             return;
         }
         const link = event.target.closest("[data-goto]");

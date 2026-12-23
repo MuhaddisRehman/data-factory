@@ -6,6 +6,7 @@ import os
 import unittest
 from unittest import mock
 
+from tools.factory import approval
 from tools.factory.app_ui.controller import Controller
 from tools.tests.fake_tools import add_tool
 from tools.tests.support.repository import BRANCH, LIMIT, WRITE, SavingWorkCase
@@ -29,7 +30,7 @@ class Approval(SavingWorkCase):
         self.addCleanup(patcher.stop)
 
     def controller(self, **config) -> Controller:
-        return Controller({"root": str(self.project), "queue": "yaml", "lanes": {}} | config)
+        return Controller(self.settings | config)
 
     def sent(self) -> dict[str, str]:
         """Branch -> commit on the pretend GitHub."""
@@ -39,28 +40,34 @@ class Approval(SavingWorkCase):
     def commit_of(self, branch: str) -> str:
         return self.git("rev-parse", branch).strip()
 
+    def checked(self, key: str = "T-1") -> str:
+        """The id of the check the page shows for `key`; approving names it."""
+        return approval.load(self.project, key).id
+
     def test_finished_work_waits_for_approval(self):
         self.assertEqual(self.run_agent(WRITE), "review")
         self.assertEqual(list(self.sent()), ["main"])
         self.assertFalse(self.gh_calls.exists())
-        self.assertIn("approve it to send it", self.ticket().note)
-        self.assertTrue(self.controller().board()[0]["can_approve"])
+        self.assertIn("approve it to merge it into main", self.ticket().note)
+        self.assertTrue(self.controller().board()[0]["can_send"])
 
     def test_approving_sends_the_checked_commit_and_opens_a_pull_request(self):
         self.run_agent(WRITE)
-        self.assertEqual(self.controller().approve("T-1"), PULL_REQUEST)
+        checked = self.checked()
+        self.assertEqual(self.controller().send("T-1", checked), PULL_REQUEST)
         self.assertEqual(self.sent()[BRANCH], self.ticket().ready_commit)
         self.assertIn("pr create", self.gh_calls.read_text())
         self.assertEqual(self.ticket().published, PULL_REQUEST)
-        self.assertFalse(self.controller().board()[0]["can_approve"])
+        self.assertFalse(self.controller().board()[0]["can_send"])
         with self.assertRaises(ValueError):  # a second click does nothing
-            self.controller().approve("T-1")
+            self.controller().send("T-1", checked)
 
     def test_work_that_changed_after_its_checks_is_not_sent(self):
         self.run_agent(WRITE)
+        checked = self.checked()
         self.git("branch", "-f", BRANCH, "main")
-        with self.assertRaisesRegex(RuntimeError, "changed after its checks"):
-            self.controller().approve("T-1")
+        with self.assertRaisesRegex(ValueError, "changed after the checks"):
+            self.controller().send("T-1", checked)
         self.assertNotIn(BRANCH, self.sent())
 
     def test_a_failed_push_is_reported_and_can_be_tried_again(self):
@@ -68,20 +75,20 @@ class Approval(SavingWorkCase):
         remote = self.temporary / "remote.git"
         remote.rename(self.temporary / "gone.git")
         with self.assertRaisesRegex(RuntimeError, "git push failed"):
-            self.controller().approve("T-1")
+            self.controller().send("T-1", self.checked())
         (self.temporary / "gone.git").rename(remote)
-        self.assertEqual(self.controller().approve("T-1"), PULL_REQUEST)
+        self.assertEqual(self.controller().send("T-1", self.checked()), PULL_REQUEST)
 
     def test_a_ticket_without_finished_work_cannot_be_approved(self):
         self.run_agent("pass")
         with self.assertRaises(ValueError):
-            self.controller().approve("T-1")
+            self.controller().send("T-1")
 
-    def test_a_project_kept_on_this_computer_offers_no_sending(self):
+    def test_a_project_kept_on_this_computer_offers_merging_but_no_sending(self):
         self.run_agent(WRITE, remote="local-only")
         row = self.controller(remote="local-only").board()[0]
-        self.assertTrue(row["can_approve"] and row["approves_locally"])  # added here instead
-        self.assertFalse(self.controller().board()[0]["approves_locally"])  # origin: GitHub
+        self.assertFalse(row["can_send"])
+        self.assertTrue(row["can_merge"])
 
     def test_unfinished_work_after_a_limit_is_not_sent(self):
         self.assertEqual(self.run_agent(f"{WRITE}; {LIMIT}"), "quota")
@@ -95,9 +102,9 @@ class Approval(SavingWorkCase):
         self.assertEqual(self.run_agent(WRITE), "built")
         self.assertEqual(self.run_agent("import os; os.makedirs('tests', exist_ok=True); open('tests/t.txt', 'w').close()", lane="codex"), "review")
         self.assertEqual(list(self.sent()), ["main"])
-        rows = {row["key"]: row["can_approve"] for row in self.controller().board()}
+        rows = {row["key"]: row["can_send"] for row in self.controller().board()}
         self.assertEqual(rows, {"T-1": False, "T-2": True})
-        self.controller().approve("T-2")
+        self.controller().send("T-2", self.checked("T-2"))
         self.assertEqual(self.sent()["agent/codex/T-2-tests"], self.commit_of("agent/codex/T-2-tests"))
         self.assertEqual([t.published for t in self.queue.tickets()], [PULL_REQUEST] * 2)
 

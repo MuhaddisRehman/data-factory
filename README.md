@@ -171,9 +171,23 @@ something, that unfinished work is committed on its branch (`resume_branch` on t
 ticket), and the next lane starts from it, told to continue rather than start over. The gates
 still check every commit against the ticket's original base, the unfinished one included.
 
-Nothing is pushed until you press **Approve and send to GitHub** on a finished ticket in the app. That
-pushes the exact commit that passed its checks and opens a pull request if `gh` is installed. Teams whose
-computers hand work to each other can turn this off: see `push_before_approval` in `docs/TEAM.md`.
+### Approving a finished ticket
+
+A finished ticket's card shows what was checked: the exact commit, where main was, and one line from
+each check. Acceptance lines are listed as not checked automatically, so you read those yourself.
+This record is saved in `.factory/verifications/`, so it survives a restart.
+
+- **Approve and merge into main** moves main on your computer to exactly that commit (a fast-forward),
+  so main gets the very tree whose checks passed. Nothing is uploaded.
+- Approval is refused once anything it covers has changed: the ticket's branch, the checks in
+  `factory.yaml`, or main itself. The card then offers **Check again**, which re-checks the work on
+  the newest main; work that still passes needs no AI.
+- **Reject** keeps the work on its branch; **Put back in the queue** has an AI continue from it.
+- With a GitHub remote, **Send to GitHub instead** pushes the same checked commit and opens a pull
+  request if `gh` is installed.
+
+Nothing leaves your computer before you press one of these. Teams whose computers hand work to each
+other can turn this off: see `push_before_approval` in `docs/TEAM.md`.
 
 ### Tickets
 

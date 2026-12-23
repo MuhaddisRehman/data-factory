@@ -131,7 +131,7 @@ function renderSetup() {
 
     const { is_pushing: isPushing, github, shortcut } = setup.data;
     setHtml($("#setup-publishing"),
-        publishingChoice("local", "Keep it on this computer", "Each ticket gets its own branch. Nothing is uploaded.", !isPushing, isRunning)
+        publishingChoice("local", "Keep it on this computer", "Approving adds each change to your project here. Nothing is uploaded.", !isPushing, isRunning)
         + publishingChoice("github", "Open pull requests on GitHub",
             github.can_push ? "Nothing is uploaded until you approve a ticket." : github.reason, isPushing, isRunning || !github.can_push));
 

@@ -89,9 +89,13 @@ class OneAIAllTheWay(WithFakeAI):
         self.assertEqual(dispatcher.step("fake"), "review")  # no other AI: the same one tests it
 
         rows = {row["key"]: row for row in controller.board()}
-        tests_key = keys[1]
-        self.assertTrue(rows[tests_key]["can_approve"] and rows[tests_key]["approves_locally"])
-        self.assertEqual(controller.approve(tests_key), "Added to main on this computer")
+        impl_key, tests_key = keys
+        self.assertEqual(rows[impl_key]["approved_with"], tests_key)  # approved with its tests
+        self.assertTrue(rows[tests_key]["can_merge"])
+        self.assertFalse(rows[tests_key]["can_send"])  # nowhere to send it: it stays here
+        checked = next(t for t in controller.queue.tickets() if t.key == tests_key).ready_commit
+        verification = rows[tests_key]["verification"]["id"]
+        self.assertEqual(controller.approve(tests_key, verification), checked)
         self.assertIn("double", (folder / "answer.py").read_text())
         self.assertTrue((folder / "tests" / "test_double.py").is_file())
         self.assertEqual({t.status for t in controller.queue.tickets()}, {"done"})
